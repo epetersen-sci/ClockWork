@@ -5529,7 +5529,19 @@ def group_violins(
 
 
 def _panel_title(title, panel):
-    return f"{title} — {panel.title}" if title and panel.title else (panel.title or title)
+    """A facet panel is titled by its group alone ("male · 25C"): the page and
+    its controls already say what the chart is, and "Daily Sleep Pattern — male ·
+    25C" does not fit a third of the page. The chart's own name is kept on the
+    figure (:func:`_keep_base_title`) for the all-panels image, and saved files
+    are named by the chart and the panel."""
+    return panel.title or title
+
+
+def _keep_base_title(fig, title):
+    """Store the chart's own title on ``fig`` as ``layout.meta['base_title']``."""
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    fig.update_layout(meta={**meta, "base_title": title})
+    return fig
 
 
 def _trace_y_values(trace):
@@ -5612,7 +5624,7 @@ def faceted_profiles(
             reference_label=p.reference_label,
             show_n=True,
         )
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out])
     return out
@@ -5674,7 +5686,7 @@ def faceted_violins(
         )
         if not y_from_zero:
             fig.update_yaxes(rangemode="normal")
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out], include_zero=y_from_zero)
     return out
@@ -5724,7 +5736,7 @@ def faceted_spectra(ids, mat, x_axis, panels, colours, *, title="", shared_y=Tru
             show_legend_title=False,
             **plot_kw,
         )
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out])
     return out

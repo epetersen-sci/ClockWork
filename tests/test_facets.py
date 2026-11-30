@@ -265,7 +265,8 @@ class TestRenderers:
             for p, f in plotting.faceted_violins(per_fly, "All Day", panels, colours, title="A")
         }
         mut = by_title["mut"]
-        assert mut.layout.title.text == "A — mut"
+        assert mut.layout.title.text == "mut"
+        assert mut.layout.meta["base_title"] == "A"
         assert len(mut.data) == 0
         assert "No flies" in mut.layout.annotations[0].text
         assert mut.layout.plot_bgcolor == "white"
@@ -329,6 +330,17 @@ def _chart_titles(at):
     ]
 
 
+def _panel_charts(at):
+    """``[(panel title, chart name)]``: a panel is titled by its group alone and
+    keeps the chart's own name in ``layout.meta['base_title']``."""
+    out = []
+    for e in at.get("plotly_chart"):
+        layout = json.loads(e.proto.spec)["layout"]
+        meta = layout.get("meta") or {}
+        out.append((layout.get("title", {}).get("text"), meta.get("base_title")))
+    return out
+
+
 class TestSleepActivityPage:
     def test_default_is_one_graph(self, app, master_ds):
         at = app(ds=master_ds, page="sleep_activity")
@@ -338,12 +350,12 @@ class TestSleepActivityPage:
     def test_panels_replace_the_single_graph(self, app, master_ds):
         at = app(ds=master_ds, page="sleep_activity", facet_compare="temperature")
         assert not at.exception, at.exception
-        titles = _chart_titles(at)
-        assert "Daily Activity Pattern" not in titles
-        assert "Daily Activity Pattern — ctrl" in titles
-        assert "Daily Activity Pattern — mut" in titles
+        charts = _panel_charts(at)
+        assert "Daily Activity Pattern" not in _chart_titles(at)
+        assert ("ctrl", "Daily Activity Pattern") in charts
+        assert ("mut", "Daily Activity Pattern") in charts
         # the totals follow: one violin panel per genotype for the chosen period
-        assert sum(t.startswith("Activity — Total — ") for t in titles) == 2
+        assert sum(base == "Activity — Total" for _, base in charts) == 2
 
     def test_a_new_custom_window_keeps_the_custom_period(self, app, master_ds):
         """The Custom option's label carries the window's hours. When the options
@@ -351,15 +363,15 @@ class TestSleepActivityPage:
         panels fell back to Total."""
         at = app(ds=master_ds, page="sleep_activity", facet_compare="temperature")
         at.segmented_control(key="act_totals_period_col").set_value("Custom").run()
-        assert sum(t.startswith("Activity — Custom (ZT 0–6) — ") for t in _chart_titles(at)) == 2
+        assert sum(b == "Activity — Custom (ZT 0–6)" for _, b in _panel_charts(at)) == 2
         at.number_input(key="act_custom_zt_start").set_value(2.0)
         at.number_input(key="act_custom_zt_end").set_value(8.0)
         next(b for b in at.button if b.label == "Update graph").click().run()
         assert not at.exception, at.exception
         assert at.segmented_control(key="act_totals_period_col").value == "Custom"
-        titles = _chart_titles(at)
-        assert sum(t.startswith("Activity — Custom (ZT 2–8) — ") for t in titles) == 2
-        assert not any(t.startswith("Activity — Total — ") for t in titles)
+        bases = [b for _, b in _panel_charts(at)]
+        assert bases.count("Activity — Custom (ZT 2–8)") == 2
+        assert "Activity — Total" not in bases
 
 
 def _with_periods(ds):
@@ -421,13 +433,14 @@ class TestSleepDeprivationPage:
             facet_compare="temperature",
         )
         assert not at.exception, at.exception
-        titles = _chart_titles(at)
-        assert "Baseline vs recovery — ctrl" in titles
-        assert "Baseline vs recovery — mut" in titles
+        charts = _panel_charts(at)
+        assert ("ctrl", "Baseline vs recovery") in charts
+        assert ("mut", "Baseline vs recovery") in charts
         fig = next(
             json.loads(e.proto.spec) for e in at.get("plotly_chart")
-            if json.loads(e.proto.spec)["layout"].get("title", {}).get("text")
-            == "Baseline vs recovery — mut"
+            if (json.loads(e.proto.spec)["layout"].get("title", {}).get("text"),
+                (json.loads(e.proto.spec)["layout"].get("meta") or {}).get("base_title"))
+            == ("mut", "Baseline vs recovery")
         )
         names = {t.get("name") for t in fig["data"] if t.get("name")}
         assert "25C — Baseline" in names and "29C — Baseline" in names

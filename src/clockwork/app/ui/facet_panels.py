@@ -194,8 +194,8 @@ def render_panels(panel_figs, spec, ds, *, key, filename, grid=True):
 
     if not grid:
         return
-    # A page that titles each panel by its group alone (period by condition) keeps
-    # the chart's own name in meta; the rest title panels "name — group".
+    # Panels are titled by group alone; the chart's own name is kept in meta.
+    # (A figure without it falls back to the part of its title before " — ".)
     first = panel_figs[0][1].layout
     meta = first.meta if isinstance(first.meta, dict) else {}
     base = meta.get("base_title") or (first.title.text or filename).split(" — ")[0]

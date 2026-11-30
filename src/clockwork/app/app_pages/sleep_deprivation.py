@@ -292,7 +292,10 @@ def _sets():
 
 
 def _titled(title, text):
-    return f"{text} — {title}" if title else text
+    """Layout for a figure named ``text`` in panel ``title``: the panel's group
+    alone as its title (the page says what the chart is), the chart's name kept
+    for the all-panels image."""
+    return dict(title=title or text, meta={"base_title": text})
 
 
 def _show(pairs, key, *, grid=True):
@@ -385,7 +388,7 @@ def _baseline_recovery_fig(title, groups, label_of, colour_of):
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
     if title:
-        fig1.update_layout(title=_titled(title, "Baseline vs recovery"))
+        fig1.update_layout(**_titled(title, "Baseline vs recovery"))
     return fig1
 
 
@@ -434,7 +437,7 @@ def _difference_fig(title, groups, label_of, colour_of):
     fig2.update_yaxes(title_text="Sleep Difference (fraction)", col=1)
     fig2.update_layout(height=400)
     if title:
-        fig2.update_layout(title=_titled(title, "Recovery − baseline"))
+        fig2.update_layout(**_titled(title, "Recovery − baseline"))
     return fig2
 
 
@@ -468,7 +471,7 @@ def _cumulative_fig(title, groups, label_of, colour_of):
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
     if title:
-        fig3.update_layout(title=_titled(title, "Cumulative difference"))
+        fig3.update_layout(**_titled(title, "Cumulative difference"))
     return fig3
 
 
@@ -641,7 +644,7 @@ def _grouped_bars(title, groups, label_of, days, bars, stats, yaxis_title, heigh
             )
             top = reached if reached is not None else top
     if title:
-        fig.update_layout(title=_titled(title, yaxis_title))
+        fig.update_layout(**_titled(title, yaxis_title))
     return fig
 
 
