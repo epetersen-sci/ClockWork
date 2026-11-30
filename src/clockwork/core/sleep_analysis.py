@@ -133,6 +133,11 @@ def classify_sleep_bouts(bouts_df, short_max_min=30, inter_max_min=60):
 #: it (ARCHITECTURE rule 7) — a state mask left over from a wider threshold is
 #: indistinguishable from a real one.
 SLEEP_STATE_OUTPUTS = ("sleep_short", "sleep_intermediate", "sleep_long", "sleep_state")
+#: Stored results computed FROM the sleep masks (ARCHITECTURE rule 8). Re-detecting
+#: sleep drops them all, since they describe the old masks; re-cutting the states
+#: drops only those built on the states.
+SLEEP_DEPENDENT_PREFIXES = ("sd_", "sleep_ultradian_")
+STATE_DEPENDENT_PREFIXES = ("sleep_ultradian_",)
 
 
 def reclassify_sleep_states(ds, short_max_min=30, inter_max_min=60):
@@ -204,7 +209,10 @@ def reclassify_sleep_states(ds, short_max_min=30, inter_max_min=60):
             # include a bridged gap, and a bridged gap is not sleep that was seen.
             target[span] = np.where(sleep[row, span] == 1, 1, target[span])
 
+    from clockwork.core.dam_utilities import drop_outputs_with_prefix
+
     out = ds.drop_vars([v for v in SLEEP_STATE_OUTPUTS if v in ds.data_vars])
+    out = drop_outputs_with_prefix(out, STATE_DEPENDENT_PREFIXES)
     for state, name in (
         ("short", "sleep_short"),
         ("intermediate", "sleep_intermediate"),
@@ -324,6 +332,9 @@ def sleep_analysis(
         data = data.drop_vars(_to_drop)
     if "sleep_bout_number" in data.dims:
         data = data.drop_dims("sleep_bout_number")
+    from clockwork.core.dam_utilities import drop_outputs_with_prefix
+
+    data = drop_outputs_with_prefix(data, SLEEP_DEPENDENT_PREFIXES)
 
     # Phase selection via the one core selector. `data` keeps the unmasked
     # vars (moving/activity int dtypes intact); `analysis_ds` is the per-fly

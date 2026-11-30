@@ -609,3 +609,146 @@ def group_gates(stats_df):
             }
         )
     return pd.DataFrame(rows, columns=cols)
+
+
+# ---------------------------------------------------------------------------
+# Ultradian rhythmicity, kept on the dataset
+# ---------------------------------------------------------------------------
+#
+# The sleep-state wavelet (periodograms.sleep_cwt_analysis) is run one group and
+# one epoch at a time. Its surfaces are large and are not stored here; the per-fly
+# answers drawn from them — the Lomb-Scargle and chi-squared tests of each fly's
+# ultradian-amplitude series — are small, and are. Every run adds its group's rows
+# and replaces that group's earlier rows for the same epoch.
+
+ULTRADIAN_PREFIX = "sleep_ultradian_"
+ULTRADIAN_TABLE = ULTRADIAN_PREFIX + "per_fly"
+ULTRADIAN_RUNS = ULTRADIAN_PREFIX + "runs"
+#: The settings the Sleep states page runs the two tests with.
+ULTRADIAN_LS_SETTINGS = {"circadian_range": (18, 30), "oversampling": 8, "fap_method": "baluev"}
+ULTRADIAN_CHISQ_SETTINGS = {"period_range": (16, 32), "time_resolution_min": 20, "alpha": 0.05}
+ULTRADIAN_COLUMNS = [
+    "id", "group", "phase", "state",
+    "ls_period_hours", "ls_power", "ls_fap",
+    "chisq_peak_period_hours", "chisq_peak_adjusted", "chisq_rhythmic",
+]
+
+
+def _cwt_settings():
+    """The wavelet settings the page runs with: ``sleep_cwt_analysis``'s own
+    defaults (the page passes only the flies, the period range and the epoch,
+    which each run records), read off its signature so they cannot drift."""
+    import inspect
+
+    from clockwork.core.periodograms import sleep_cwt_analysis
+
+    skip = {"ds", "states", "full_range", "phase", "fly_ids", "n_processes", "progress_callback"}
+    return {
+        "bin_minutes": 5,
+        **{
+            name: p.default
+            for name, p in inspect.signature(sleep_cwt_analysis).parameters.items()
+            if name not in skip
+        },
+    }
+
+
+def ultradian_tests(cwt, states):
+    """Both ultradian tests on one wavelet run, as ``(ls, chisq)`` datasets."""
+    from clockwork.core.periodograms import ultradian_rhythmicity_chi_sq, ultradian_rhythmicity_ls
+
+    ls = ultradian_rhythmicity_ls(cwt, states=tuple(states), **ULTRADIAN_LS_SETTINGS)
+    chisq = ultradian_rhythmicity_chi_sq(cwt, states=tuple(states), **ULTRADIAN_CHISQ_SETTINGS)
+    return ls, chisq
+
+
+def add_ultradian_results(master, cwt, *, group, phase, states, period_range, fly_groups=None):
+    """``master`` with one wavelet run's per-fly ultradian results stored on it.
+
+    ``cwt`` is :func:`periodograms.sleep_cwt_analysis` on ``group``'s flies in
+    ``phase``. Rows for the same group and epoch from an earlier run are replaced;
+    other groups' rows are kept. ``fly_groups`` maps fly id to its group label
+    (default: ``group`` for every fly).
+    """
+    from clockwork.core import result_tables as rt
+
+    ls, chisq = ultradian_tests(cwt, states)
+
+    def _val(ds_, name, fly):
+        if name not in ds_.data_vars or fly not in ds_["id"].values:
+            return np.nan
+        return float(ds_[name].sel(id=fly).values)
+
+    fly_ids = []
+    for part in (ls, chisq):
+        if "id" in part.coords:
+            fly_ids += [str(i) for i in part["id"].values if str(i) not in fly_ids]
+    # Only states a test produced a result for: the standard-sleep series has no
+    # ultradian band, and a block of blank rows for it would read as "tested".
+    tested = [
+        s for s in states
+        if f"ultra_ls_period_{s}" in ls.data_vars or f"ultra_chisq_peak_period_{s}" in chisq.data_vars
+    ]
+    rows = []
+    for state in tested:
+        for fly in fly_ids:
+            rhythmic = _val(chisq, f"ultra_chisq_rhythmic_{state}", fly)
+            rows.append(
+                {
+                    "id": fly,
+                    "group": (fly_groups or {}).get(fly, str(group)),
+                    "phase": str(phase),
+                    "state": str(state),
+                    "ls_period_hours": _val(ls, f"ultra_ls_period_{state}", fly),
+                    "ls_power": _val(ls, f"ultra_ls_power_{state}", fly),
+                    "ls_fap": _val(ls, f"ultra_ls_fap_{state}", fly),
+                    "chisq_peak_period_hours": _val(chisq, f"ultra_chisq_peak_period_{state}", fly),
+                    "chisq_peak_adjusted": _val(chisq, f"ultra_chisq_peak_adjusted_{state}", fly),
+                    # NaN when the test could not run on this fly, not "arrhythmic".
+                    "chisq_rhythmic": rhythmic,
+                }
+            )
+    new = pd.DataFrame(rows, columns=ULTRADIAN_COLUMNS)
+
+    def _keep(table):
+        if table is None:
+            return None
+        same = (table["group"] == str(group)) & (table["phase"] == str(phase))
+        return table[~same]
+
+    kept = _keep(rt.get_table(master, ULTRADIAN_TABLE))
+    per_fly = new if kept is None else pd.concat([kept, new], ignore_index=True)
+    run = pd.DataFrame(
+        [
+            {
+                "group": str(group),
+                "phase": str(phase),
+                "min_period_hours": float(period_range[0]),
+                "max_period_hours": float(period_range[1]),
+                "n_flies": len(fly_ids),
+                "states": list(tested),
+            }
+        ]
+    )
+    kept_runs = _keep(rt.get_table(master, ULTRADIAN_RUNS))
+    runs = run if kept_runs is None else pd.concat([kept_runs, run], ignore_index=True)
+
+    out = rt.put_table(master, ULTRADIAN_TABLE, per_fly.reset_index(drop=True),
+                       description="Per-fly ultradian rhythmicity of each sleep state's amplitude")
+    out = rt.put_table(out, ULTRADIAN_RUNS, runs.reset_index(drop=True),
+                       description="The sleep-state wavelet runs these results come from")
+    out.attrs[ULTRADIAN_PREFIX + "params"] = rt.dumps(
+        {
+            "cwt": _cwt_settings(),
+            "lomb_scargle": ULTRADIAN_LS_SETTINGS,
+            "chi_squared": ULTRADIAN_CHISQ_SETTINGS,
+        }
+    )
+    return out
+
+
+def ultradian_results(ds):
+    """``(per_fly, runs)`` stored by :func:`add_ultradian_results`, or ``(None, None)``."""
+    from clockwork.core import result_tables as rt
+
+    return rt.get_table(ds, ULTRADIAN_TABLE), rt.get_table(ds, ULTRADIAN_RUNS)

@@ -29,6 +29,8 @@ Helper functions:
     _zt_bin_sleep_for_day()        — bin one day of sleep data into ZT bins
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -51,6 +53,14 @@ def _get_fly_group(ds, fly_id):
     elif "genotype" in ds.coords and "temperature" in ds.coords:
         return f"{fly_ds['genotype'].item()}-{fly_ds['temperature'].item()}"
     return "All"
+
+
+def _fly_groups(ds, fly_ids):
+    """Every fly's group label, in ``fly_ids`` order — :func:`_get_fly_group` for
+    the whole cohort at once, rather than a ``.sel`` per fly."""
+    if "group" in ds.coords:
+        return [str(g) for g in ds["group"].values]
+    return [_get_fly_group(ds, fid) for fid in fly_ids]
 
 
 def _fly_id_scalar(fly_id):
@@ -238,6 +248,280 @@ def get_day_sleep_traces(ds, bin_size_minutes=15):
 # ---------------------------------------------------------------------------
 
 
+#: What sleep deprivation writes onto the dataset (ARCHITECTURE rule 6: every name
+#: under ``sd_``). The two arrays are the per-fly result; every table the page and
+#: the exports show is a function of them, rebuilt by :func:`sd_results`.
+SD_ZT_DIM = "sd_zt_bin"
+SD_RECOVERY_DIM = "sd_recovery_day"
+SD_BASELINE_VAR = "sd_baseline_sleep"
+SD_RECOVERY_VAR = "sd_recovery_sleep"
+
+
+def _sd_per_fly(ds, sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes, phase):
+    """The per-fly result: each fly's baseline ZT profile and its recovery-day ones.
+
+    Returns ``(fly_ids, baseline, recovery, zt_bins, n_baseline_days)``, where
+    ``baseline`` is ``(fly, bin)`` — the fly's mean over the baseline days — and
+    ``recovery`` is ``(fly, recovery day, bin)``. Both hold the FRACTION of each bin
+    spent asleep. A fly with no measured minute in a day (or in every baseline day)
+    has an all-NaN row there, which every summary reads as "absent".
+    """
+    if "sleep" not in ds.data_vars:
+        raise ValueError("Dataset must contain 'sleep' variable.")
+
+    # Phase API (Stage-2): SD is an LD-structured protocol. Validate the requested
+    # phase (LD only) and restrict to the LD calendar days so day indexing and ZT
+    # binning cover only the SD epoch. We slice by the boundary rather than mask,
+    # so the int8 'sleep' dtype is preserved and out-of-phase -1 minutes are simply
+    # outside the analysed range. Feeding an already-LD object is a no-op slice.
+    from clockwork.core.dam_utilities import resolve_phase
+
+    _, phase_used = resolve_phase(
+        ds, phase, default="LD", allowed=("LD",), caller="compute_sd_analysis"
+    )
+    n_days, _ = get_experiment_days(ds, phase=phase_used)
+    ds = ds.sel(time=(ds["time"] >= 0) & (ds["time"] < n_days * 1440))
+    if sd_day_index < 0 or sd_day_index >= n_days:
+        raise ValueError(f"sd_day_index={sd_day_index} is out of range (0–{n_days - 1}).")
+
+    baseline_day_indices = list(range(0, sd_day_index))
+    recovery_day_indices = list(range(sd_day_index + 1, n_days))
+
+    if len(baseline_day_indices) == 0:
+        raise ValueError("No baseline days before the SD day. SD must not be on the first day.")
+    if len(recovery_day_indices) == 0:
+        raise ValueError("No recovery days after the SD day. SD must not be on the last day.")
+
+    zt_bins = np.arange(0, 1440, bin_size_minutes)
+
+    fly_ids = [_fly_id_scalar(fid) for fid in ds["id"].values]
+    mins = _build_minutes_array(ds)
+    sleep_2d = ds["sleep"].transpose("time", "id").values.astype(float)
+    sleep_2d = np.where(sleep_2d < 0, np.nan, sleep_2d)
+
+    # (fly, day, bin). A day with nothing measured is all-NaN, so it adds nothing
+    # to the baseline mean below — the same as leaving it out.
+    binned_3d = _bin_sleep_array(sleep_2d, mins, n_days, zt_bins, bin_size_minutes)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)  # all-NaN bins
+        baseline = np.nanmean(binned_3d[:, baseline_day_indices, :], axis=1)
+    recovery = binned_3d[:, recovery_day_indices, :]
+    return fly_ids, baseline, recovery, zt_bins, len(baseline_day_indices)
+
+
+def _present(row):
+    return not np.all(np.isnan(row))
+
+
+def summarise_sd(fly_ids, fly_groups, baseline, recovery, zt_bins, bin_size_minutes, sd_params,
+                 n_baseline_days):
+    """Every SD table, from the per-fly arrays :func:`_sd_per_fly` returns.
+
+    ``fly_groups`` is each fly's group label, in ``fly_ids`` order. See
+    :func:`compute_sd_analysis` for the dict this returns.
+    """
+    n_bins = len(zt_bins)
+    n_recovery_days = recovery.shape[1]
+    fly_groups = dict(zip(fly_ids, fly_groups))
+    fly_baseline = {
+        fid: baseline[i] for i, fid in enumerate(fly_ids) if _present(baseline[i])
+    }
+    # {recovery day number: {fly: bins}}
+    fly_recovery = {
+        rec_num: {
+            fid: recovery[i, rec_num - 1]
+            for i, fid in enumerate(fly_ids)
+            if _present(recovery[i, rec_num - 1])
+        }
+        for rec_num in range(1, n_recovery_days + 1)
+    }
+
+    groups = sorted(set(fly_groups.values()))
+
+    def _group_profile(fly_bin_dict):
+        """Aggregate per-fly bin arrays into a group-level DataFrame."""
+        records = []
+        for grp in groups:
+            grp_flies = [fid for fid in fly_ids if fly_groups[fid] == grp and fid in fly_bin_dict]
+            if not grp_flies:
+                continue
+            stacked = np.stack([fly_bin_dict[fid] for fid in grp_flies])
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=RuntimeWarning)
+                mean_vals = np.nanmean(stacked, axis=0)
+            n_vals = np.sum(~np.isnan(stacked), axis=0)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=RuntimeWarning)
+                sem_vals = np.where(
+                    n_vals > 1,
+                    np.nanstd(stacked, axis=0, ddof=1) / np.sqrt(n_vals),
+                    0.0,
+                )
+            for b in range(n_bins):
+                records.append(
+                    {
+                        "zt_bin_minute": zt_bins[b],
+                        "group": grp,
+                        "mean": mean_vals[b],
+                        "sem": sem_vals[b],
+                        "n": int(n_vals[b]),
+                    }
+                )
+        return pd.DataFrame(records)
+
+    baseline_profile = _group_profile(fly_baseline)
+
+    recovery_profiles = {}
+    difference_profiles = {}
+    cumulative_diffs = {}
+
+    for rec_num, fly_rec in fly_recovery.items():
+        recovery_profiles[rec_num] = _group_profile(fly_rec)
+
+        # Per-fly difference (recovery − baseline)
+        fly_diff = {
+            fid: fly_rec[fid] - fly_baseline[fid]
+            for fid in fly_ids
+            if fid in fly_rec and fid in fly_baseline
+        }
+        difference_profiles[rec_num] = _group_profile(fly_diff)
+
+        # Cumulative difference (running sum across ZT bins), fraction-per-bin to minutes
+        fly_cum = {fid: np.nancumsum(diff * bin_size_minutes) for fid, diff in fly_diff.items()}
+        cumulative_diffs[rec_num] = _group_profile(fly_cum)
+
+    # ------------------------------------------------------------------
+    # Phase totals (light ZT0-12, dark ZT12-24) in minutes of sleep, per fly;
+    # the group table is their mean.
+    # ------------------------------------------------------------------
+    light_mask = zt_bins < 720
+    dark_mask = zt_bins >= 720
+
+    def _phase_minutes(arr):
+        return (
+            np.nansum(arr[light_mask]) * bin_size_minutes,
+            np.nansum(arr[dark_mask]) * bin_size_minutes,
+        )
+
+    fly_records = []
+    for fid in fly_ids:
+        if fid in fly_baseline:
+            light, dark = _phase_minutes(fly_baseline[fid])
+            fly_records.append(
+                {"id": fid, "group": fly_groups[fid], "day_label": BASELINE_LABEL,
+                 "light_sleep_min": light, "dark_sleep_min": dark,
+                 "total_sleep_min": light + dark}
+            )
+        for rec_num, fly_rec in fly_recovery.items():
+            if fid not in fly_rec:
+                continue
+            light, dark = _phase_minutes(fly_rec[fid])
+            fly_records.append(
+                {"id": fid, "group": fly_groups[fid], "day_label": f"Recovery Day {rec_num}",
+                 "light_sleep_min": light, "dark_sleep_min": dark,
+                 "total_sleep_min": light + dark}
+            )
+    phase_totals_per_fly = pd.DataFrame(
+        fly_records,
+        columns=["id", "group", "day_label", "light_sleep_min", "dark_sleep_min", "total_sleep_min"],
+    )
+
+    day_order = [BASELINE_LABEL] + [f"Recovery Day {n}" for n in fly_recovery]
+    phase_records = []
+    for grp in groups:
+        for day in day_order:
+            rows = phase_totals_per_fly[
+                (phase_totals_per_fly["group"] == grp) & (phase_totals_per_fly["day_label"] == day)
+            ]
+            if rows.empty:
+                continue
+            light, dark = rows["light_sleep_min"].mean(), rows["dark_sleep_min"].mean()
+            phase_records.append(
+                {"group": grp, "day_label": day, "light_sleep_min": light,
+                 "dark_sleep_min": dark, "total_sleep_min": light + dark}
+            )
+    phase_totals = pd.DataFrame(phase_records)
+
+    # ------------------------------------------------------------------
+    # Sleep rebound % = (recovery − baseline) / baseline × 100
+    # (Shaw et al. 2002 metric, computed per phase per recovery day), per fly;
+    # the group table is their mean. A fly with no baseline sleep in a phase
+    # has no rebound for it.
+    # ------------------------------------------------------------------
+    rebound_fly_records = []
+    for fid in fly_ids:
+        if fid not in fly_baseline:
+            continue
+        bl = dict(zip(PHASES, _phase_minutes(fly_baseline[fid])))
+        for rec_num, fly_rec in fly_recovery.items():
+            if fid not in fly_rec:
+                continue
+            rec = dict(zip(PHASES, _phase_minutes(fly_rec[fid])))
+            for phase_name in PHASES:
+                if bl[phase_name] > 0:
+                    rebound_fly_records.append(
+                        {"id": fid, "group": fly_groups[fid], "recovery_day": rec_num,
+                         "phase": phase_name,
+                         "rebound_pct": (rec[phase_name] - bl[phase_name]) / bl[phase_name] * 100}
+                    )
+    rebound_per_fly = pd.DataFrame(
+        rebound_fly_records, columns=["id", "group", "recovery_day", "phase", "rebound_pct"]
+    )
+    rebound_pct = (
+        rebound_per_fly.groupby(["group", "recovery_day", "phase"], sort=False)["rebound_pct"]
+        .mean()
+        .reset_index()
+        if not rebound_per_fly.empty
+        else pd.DataFrame(columns=["group", "recovery_day", "phase", "rebound_pct"])
+    )
+    if not rebound_pct.empty:
+        rebound_pct["_g"] = rebound_pct["group"].map({g: i for i, g in enumerate(groups)})
+        rebound_pct["_p"] = rebound_pct["phase"].map({p: i for i, p in enumerate(PHASES)})
+        rebound_pct = (
+            rebound_pct.sort_values(["_g", "recovery_day", "_p"])
+            .drop(columns=["_g", "_p"])
+            .reset_index(drop=True)
+        )
+
+    # Each fly's cumulative difference at the end of each recovery day (ZT24).
+    cumulative_end_per_fly = pd.DataFrame(
+        [
+            {"id": fid, "group": fly_groups[fid], "recovery_day": rec_num,
+             "cumulative_diff_min": float(
+                 np.nancumsum((fly_rec[fid] - fly_baseline[fid]) * bin_size_minutes)[-1]
+             )}
+            for rec_num, fly_rec in fly_recovery.items()
+            for fid in fly_ids
+            if fid in fly_baseline and fid in fly_rec
+        ],
+        columns=["id", "group", "recovery_day", "cumulative_diff_min"],
+    )
+
+    return {
+        "baseline_profile": baseline_profile,
+        "recovery_profiles": recovery_profiles,
+        "difference_profiles": difference_profiles,
+        "cumulative_diff": cumulative_diffs,
+        "phase_totals": phase_totals,
+        "rebound_pct": rebound_pct,
+        "phase_totals_per_fly": phase_totals_per_fly,
+        "rebound_per_fly": rebound_per_fly,
+        "cumulative_end_per_fly": cumulative_end_per_fly,
+        "sd_params": dict(sd_params),
+        "n_baseline_days": int(n_baseline_days),
+        "n_recovery_days": int(n_recovery_days),
+    }
+
+
+def _sd_params(sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes):
+    return {
+        "sd_start_zt_minutes": int(sd_start_zt_minutes),
+        "sd_duration_minutes": int(sd_duration_minutes),
+        "sd_day_index": int(sd_day_index),
+        "bin_size_minutes": int(bin_size_minutes),
+    }
+
+
 def compute_sd_analysis(
     ds, sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes=15, phase="auto"
 ):
@@ -274,260 +558,92 @@ def compute_sd_analysis(
         sd_params           — dict of the SD parameters used
         n_baseline_days     — int
         n_recovery_days     — int
+
+    To keep the result, use :func:`add_sd_results`, which stores it on the dataset;
+    :func:`sd_results` rebuilds this same dict from what it stored.
     """
-    if "sleep" not in ds.data_vars:
-        raise ValueError("Dataset must contain 'sleep' variable.")
-
-    # Phase API (Stage-2): SD is an LD-structured protocol. Validate the requested
-    # phase (LD only) and restrict to the LD calendar days so day indexing and ZT
-    # binning cover only the SD epoch. We slice by the boundary rather than mask,
-    # so the int8 'sleep' dtype is preserved and out-of-phase -1 minutes are simply
-    # outside the analysed range. Feeding an already-LD object is a no-op slice.
-    from clockwork.core.dam_utilities import resolve_phase
-
-    _, phase_used = resolve_phase(
-        ds, phase, default="LD", allowed=("LD",), caller="compute_sd_analysis"
+    fly_ids, baseline, recovery, zt_bins, n_baseline = _sd_per_fly(
+        ds, sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes, phase
     )
-    n_days, _ = get_experiment_days(ds, phase=phase_used)
-    ds = ds.sel(time=(ds["time"] >= 0) & (ds["time"] < n_days * 1440))
-    if sd_day_index < 0 or sd_day_index >= n_days:
-        raise ValueError(f"sd_day_index={sd_day_index} is out of range (0–{n_days - 1}).")
+    return summarise_sd(
+        fly_ids,
+        _fly_groups(ds, fly_ids),
+        baseline,
+        recovery,
+        zt_bins,
+        bin_size_minutes,
+        _sd_params(sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes),
+        n_baseline,
+    )
 
-    baseline_day_indices = list(range(0, sd_day_index))
-    recovery_day_indices = list(range(sd_day_index + 1, n_days))
 
-    if len(baseline_day_indices) == 0:
-        raise ValueError("No baseline days before the SD day. SD must not be on the first day.")
-    if len(recovery_day_indices) == 0:
-        raise ValueError("No recovery days after the SD day. SD must not be on the last day.")
+def drop_sd_results(ds):
+    """``ds`` without any sleep-deprivation result (ARCHITECTURE rule 7)."""
+    from clockwork.core.dam_utilities import drop_outputs_with_prefix
 
-    zt_bins = np.arange(0, 1440, bin_size_minutes)
-    n_bins = len(zt_bins)
+    return drop_outputs_with_prefix(ds, ("sd_",))
 
-    # ------------------------------------------------------------------
-    # 1. Collect per-fly, per-day, per-bin sleep fractions (vectorized)
-    # ------------------------------------------------------------------
+
+def add_sd_results(
+    ds, sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes=15, phase="LD"
+):
+    """Run sleep deprivation and store its result on ``ds`` (a new dataset).
+
+    Writes ``sd_baseline_sleep`` (id × ``sd_zt_bin``) and ``sd_recovery_sleep``
+    (id × ``sd_recovery_day`` × ``sd_zt_bin``) — the fraction of each ZT bin each
+    fly slept, NaN where nothing was measured — and the parameters as ``sd_*``
+    attrs. Any earlier SD result is dropped first, so the dataset only ever holds
+    the latest run. :func:`sd_results` turns them back into every table.
+    """
+    fly_ids, baseline, recovery, zt_bins, n_baseline = _sd_per_fly(
+        ds, sd_start_zt_minutes, sd_duration_minutes, sd_day_index, bin_size_minutes, phase
+    )
+    out = drop_sd_results(ds)
+    # The arrays are in ds['id'] order (_sd_per_fly reads ds['id']), so they take
+    # the dataset's own id coordinate rather than a rebuilt one.
+    rec_days = np.arange(1, recovery.shape[1] + 1)
+    out = out.assign_coords({SD_ZT_DIM: zt_bins, SD_RECOVERY_DIM: rec_days})
+    out[SD_BASELINE_VAR] = (("id", SD_ZT_DIM), baseline)
+    out[SD_RECOVERY_VAR] = (("id", SD_RECOVERY_DIM, SD_ZT_DIM), recovery)
+    for name in (SD_BASELINE_VAR, SD_RECOVERY_VAR):
+        out[name].attrs.update(units="fraction of bin asleep", missing="NaN = no measured minute")
+    out[SD_ZT_DIM].attrs.update(units="minutes after ZT0 (bin start)")
+    out.attrs.update(
+        sd_day_number=int(sd_day_index) + 1,
+        sd_day_index=int(sd_day_index),
+        sd_start_zt_minutes=int(sd_start_zt_minutes),
+        sd_duration_minutes=int(sd_duration_minutes),
+        sd_bin_size_minutes=int(bin_size_minutes),
+        sd_phase="LD",
+        sd_n_baseline_days=int(n_baseline),
+        sd_n_recovery_days=int(recovery.shape[1]),
+    )
+    return out
+
+
+def sd_results(ds):
+    """The tables of the SD result stored on ``ds``, or None when there is none —
+    the same dict :func:`compute_sd_analysis` returns for the run that stored it."""
+    if SD_BASELINE_VAR not in ds.data_vars or SD_RECOVERY_VAR not in ds.data_vars:
+        return None
+    attrs = ds.attrs
     fly_ids = [_fly_id_scalar(fid) for fid in ds["id"].values]
-    fly_groups = {fid: _get_fly_group(ds, fid) for fid in fly_ids}
-
-    # Extract full sleep array and bin in one pass
-    mins = _build_minutes_array(ds)
-    sleep_2d = ds["sleep"].transpose("time", "id").values.astype(float)
-    sleep_2d = np.where(sleep_2d < 0, np.nan, sleep_2d)
-
-    # binned_3d shape: (n_flies, n_days, n_bins)
-    binned_3d = _bin_sleep_array(sleep_2d, mins, n_days, zt_bins, bin_size_minutes)
-
-    # Convert to the dict structure used by downstream code
-    fly_day_bins = {}
-    for i, fly_id in enumerate(fly_ids):
-        fly_day_bins[fly_id] = {}
-        for day_idx in range(n_days):
-            arr = binned_3d[i, day_idx, :]
-            if not np.all(np.isnan(arr)):
-                fly_day_bins[fly_id][day_idx] = arr
-
-    # ------------------------------------------------------------------
-    # 2. Compute baseline average per fly (mean across baseline days)
-    # ------------------------------------------------------------------
-    fly_baseline = {}  # fly_id → array(n_bins,)
-    for fly_id in fly_ids:
-        day_arrays = [
-            fly_day_bins[fly_id][d] for d in baseline_day_indices if d in fly_day_bins[fly_id]
-        ]
-        if day_arrays:
-            fly_baseline[fly_id] = np.nanmean(np.stack(day_arrays), axis=0)
-
-    # ------------------------------------------------------------------
-    # 3. Build group-level profiles
-    # ------------------------------------------------------------------
-    groups = sorted(set(fly_groups.values()))
-
-    def _group_profile(fly_bin_dict):
-        """Aggregate per-fly bin arrays into a group-level DataFrame."""
-        records = []
-        for grp in groups:
-            grp_flies = [fid for fid in fly_ids if fly_groups[fid] == grp and fid in fly_bin_dict]
-            if not grp_flies:
-                continue
-            stacked = np.stack([fly_bin_dict[fid] for fid in grp_flies])
-            mean_vals = np.nanmean(stacked, axis=0)
-            n_vals = np.sum(~np.isnan(stacked), axis=0)
-            sem_vals = np.where(
-                n_vals > 1,
-                np.nanstd(stacked, axis=0, ddof=1) / np.sqrt(n_vals),
-                0.0,
-            )
-            for b in range(n_bins):
-                records.append(
-                    {
-                        "zt_bin_minute": zt_bins[b],
-                        "group": grp,
-                        "mean": mean_vals[b],
-                        "sem": sem_vals[b],
-                        "n": int(n_vals[b]),
-                    }
-                )
-        return pd.DataFrame(records)
-
-    baseline_profile = _group_profile(fly_baseline)
-
-    recovery_profiles = {}
-    difference_profiles = {}
-    cumulative_diffs = {}
-
-    for rec_num, rec_day_idx in enumerate(recovery_day_indices, start=1):
-        # Per-fly recovery day bins
-        fly_rec = {
-            fid: fly_day_bins[fid][rec_day_idx]
-            for fid in fly_ids
-            if rec_day_idx in fly_day_bins.get(fid, {})
-        }
-        recovery_profiles[rec_num] = _group_profile(fly_rec)
-
-        # Per-fly difference (recovery − baseline)
-        fly_diff = {}
-        for fid in fly_ids:
-            if fid in fly_rec and fid in fly_baseline:
-                fly_diff[fid] = fly_rec[fid] - fly_baseline[fid]
-        difference_profiles[rec_num] = _group_profile(fly_diff)
-
-        # Cumulative difference (running sum across ZT bins)
-        fly_cum = {}
-        for fid in fly_ids:
-            if fid in fly_diff:
-                # Convert fraction-per-bin to minutes, then cumsum
-                fly_cum[fid] = np.nancumsum(fly_diff[fid] * bin_size_minutes)
-        cumulative_diffs[rec_num] = _group_profile(fly_cum)
-
-    # ------------------------------------------------------------------
-    # 4. Phase totals (light ZT0-12, dark ZT12-24) in minutes of sleep, per fly;
-    #    the group table is their mean.
-    # ------------------------------------------------------------------
-    light_mask = zt_bins < 720
-    dark_mask = zt_bins >= 720
-
-    def _phase_minutes(arr):
-        return (
-            np.nansum(arr[light_mask]) * bin_size_minutes,
-            np.nansum(arr[dark_mask]) * bin_size_minutes,
-        )
-
-    fly_records = []
-    for fid in fly_ids:
-        if fid in fly_baseline:
-            light, dark = _phase_minutes(fly_baseline[fid])
-            fly_records.append(
-                {"id": fid, "group": fly_groups[fid], "day_label": BASELINE_LABEL,
-                 "light_sleep_min": light, "dark_sleep_min": dark,
-                 "total_sleep_min": light + dark}
-            )
-        for rec_num, rec_day_idx in enumerate(recovery_day_indices, start=1):
-            if rec_day_idx not in fly_day_bins.get(fid, {}):
-                continue
-            light, dark = _phase_minutes(fly_day_bins[fid][rec_day_idx])
-            fly_records.append(
-                {"id": fid, "group": fly_groups[fid], "day_label": f"Recovery Day {rec_num}",
-                 "light_sleep_min": light, "dark_sleep_min": dark,
-                 "total_sleep_min": light + dark}
-            )
-    phase_totals_per_fly = pd.DataFrame(
-        fly_records,
-        columns=["id", "group", "day_label", "light_sleep_min", "dark_sleep_min", "total_sleep_min"],
+    baseline = ds[SD_BASELINE_VAR].transpose("id", SD_ZT_DIM).values.astype(float)
+    recovery = ds[SD_RECOVERY_VAR].transpose("id", SD_RECOVERY_DIM, SD_ZT_DIM).values.astype(float)
+    zt_bins = ds[SD_ZT_DIM].values
+    bin_size = int(attrs["sd_bin_size_minutes"])
+    return summarise_sd(
+        fly_ids,
+        _fly_groups(ds, fly_ids),
+        baseline,
+        recovery,
+        zt_bins,
+        bin_size,
+        _sd_params(
+            attrs["sd_start_zt_minutes"],
+            attrs["sd_duration_minutes"],
+            attrs.get("sd_day_index", int(attrs.get("sd_day_number", 1)) - 1),
+            bin_size,
+        ),
+        int(attrs.get("sd_n_baseline_days", attrs.get("sd_day_index", 0))),
     )
-
-    day_order = [BASELINE_LABEL] + [
-        f"Recovery Day {n}" for n in range(1, len(recovery_day_indices) + 1)
-    ]
-    phase_records = []
-    for grp in groups:
-        for day in day_order:
-            rows = phase_totals_per_fly[
-                (phase_totals_per_fly["group"] == grp) & (phase_totals_per_fly["day_label"] == day)
-            ]
-            if rows.empty:
-                continue
-            light, dark = rows["light_sleep_min"].mean(), rows["dark_sleep_min"].mean()
-            phase_records.append(
-                {"group": grp, "day_label": day, "light_sleep_min": light,
-                 "dark_sleep_min": dark, "total_sleep_min": light + dark}
-            )
-    phase_totals = pd.DataFrame(phase_records)
-
-    # ------------------------------------------------------------------
-    # 5. Sleep rebound % = (recovery − baseline) / baseline × 100
-    #    (Shaw et al. 2002 metric, computed per phase per recovery day), per fly;
-    #    the group table is their mean. A fly with no baseline sleep in a phase
-    #    has no rebound for it.
-    # ------------------------------------------------------------------
-    rebound_fly_records = []
-    for fid in fly_ids:
-        if fid not in fly_baseline:
-            continue
-        bl = dict(zip(PHASES, _phase_minutes(fly_baseline[fid])))
-        for rec_num, rec_day_idx in enumerate(recovery_day_indices, start=1):
-            if rec_day_idx not in fly_day_bins.get(fid, {}):
-                continue
-            rec = dict(zip(PHASES, _phase_minutes(fly_day_bins[fid][rec_day_idx])))
-            for phase_name in PHASES:
-                if bl[phase_name] > 0:
-                    rebound_fly_records.append(
-                        {"id": fid, "group": fly_groups[fid], "recovery_day": rec_num,
-                         "phase": phase_name,
-                         "rebound_pct": (rec[phase_name] - bl[phase_name]) / bl[phase_name] * 100}
-                    )
-    rebound_per_fly = pd.DataFrame(
-        rebound_fly_records, columns=["id", "group", "recovery_day", "phase", "rebound_pct"]
-    )
-    rebound_pct = (
-        rebound_per_fly.groupby(["group", "recovery_day", "phase"], sort=False)["rebound_pct"]
-        .mean()
-        .reset_index()
-        if not rebound_per_fly.empty
-        else pd.DataFrame(columns=["group", "recovery_day", "phase", "rebound_pct"])
-    )
-    if not rebound_pct.empty:
-        rebound_pct["_g"] = rebound_pct["group"].map({g: i for i, g in enumerate(groups)})
-        rebound_pct["_p"] = rebound_pct["phase"].map({p: i for i, p in enumerate(PHASES)})
-        rebound_pct = (
-            rebound_pct.sort_values(["_g", "recovery_day", "_p"])
-            .drop(columns=["_g", "_p"])
-            .reset_index(drop=True)
-        )
-
-    # Each fly's cumulative difference at the end of each recovery day (ZT24).
-    cumulative_end_per_fly = pd.DataFrame(
-        [
-            {"id": fid, "group": fly_groups[fid], "recovery_day": rec_num,
-             "cumulative_diff_min": float(
-                 np.nancumsum((fly_day_bins[fid][rec_day_idx] - fly_baseline[fid]) * bin_size_minutes)[-1]
-             )}
-            for rec_num, rec_day_idx in enumerate(recovery_day_indices, start=1)
-            for fid in fly_ids
-            if fid in fly_baseline and rec_day_idx in fly_day_bins.get(fid, {})
-        ],
-        columns=["id", "group", "recovery_day", "cumulative_diff_min"],
-    )
-
-    # ------------------------------------------------------------------
-    # Package results
-    # ------------------------------------------------------------------
-    return {
-        "baseline_profile": baseline_profile,
-        "recovery_profiles": recovery_profiles,
-        "difference_profiles": difference_profiles,
-        "cumulative_diff": cumulative_diffs,
-        "phase_totals": phase_totals,
-        "rebound_pct": rebound_pct,
-        "phase_totals_per_fly": phase_totals_per_fly,
-        "rebound_per_fly": rebound_per_fly,
-        "cumulative_end_per_fly": cumulative_end_per_fly,
-        "sd_params": {
-            "sd_start_zt_minutes": sd_start_zt_minutes,
-            "sd_duration_minutes": sd_duration_minutes,
-            "sd_day_index": sd_day_index,
-            "bin_size_minutes": bin_size_minutes,
-        },
-        "n_baseline_days": len(baseline_day_indices),
-        "n_recovery_days": len(recovery_day_indices),
-    }

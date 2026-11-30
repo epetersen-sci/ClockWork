@@ -19,6 +19,7 @@ DISPLAY_NAMES = {
     "hmm": "HMM",
     "sleep_deprivation": "Sleep depriv.",
     "phase_shift": "Phase shift",
+    "sleep_ultradian": "Ultradian",
 }
 
 
@@ -51,10 +52,9 @@ def render_status_grid(analyses):
 def refresh(ds):
     """Re-detect completed analyses and store them on the session.
 
-    Pages that write their results into ``ds.attrs`` rather than ``data_vars``
-    (sleep deprivation, phase shift) must call this after a run, or the home
-    page's status grid stays stale until the user happens to visit a page that
-    recomputes it.
+    Pages that store a result on the dataset (sleep deprivation, phase shift,
+    the ultradian tests) must call this after a run, or the home page's status
+    grid stays stale until the user happens to visit a page that recomputes it.
     """
     from clockwork.app.analysis_detection import detect_analyses
 

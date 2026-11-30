@@ -737,20 +737,6 @@ with _tab_setup:
         with st.spinner("Comparing each group's daily peak time to the control..."):
             try:
                 gres = ps_module.compute_group_phase_difference(ds_pulse, **params)
-                st.session_state.phase_shift_group_results = gres
-                ds.attrs["phase_shift_method"] = "group_peak_vs_control"
-                # attrs must survive a netCDF round-trip, so a per-group mapping is
-                # recorded as text rather than as a dict.
-                ds.attrs["phase_shift_control_group"] = (
-                    "; ".join(
-                        f"{g}->{c}"
-                        for g, c in sorted(gres["control_map"].items())
-                        if c is not None
-                    )
-                    if isinstance(control_group, dict)
-                    else str(control_group)
-                )
-                ds.attrs["phase_shift_filter_hours"] = float(filter_hours)
             except Exception as exc:
                 st.error(f"Error: {exc}")
                 st.stop()
@@ -797,8 +783,12 @@ with _tab_setup:
             )
         finally:
             _bar.empty()
-        st.session_state.phase_shift_response = pres
-
+        # Both results are stored ON the master dataset (ARCHITECTURE rules 5 and
+        # 11), replacing the previous comparison, so they survive a .nc reload and
+        # the exports can read them.
+        ds = ps_module.add_group_phase_results(
+            st.session_state.dataset, gres, pres, rhythmic_only=bool(rhythmic_only and _has_ac)
+        )
         st.session_state.dataset = ds
         status.refresh(ds)
         st.success(
@@ -817,11 +807,11 @@ if _tab_results.open:
         # Section 3: Run (control-referenced group comparison)
         # ============================================================
         if reference == "control":
-            if "phase_shift_group_results" not in st.session_state:
+            gres, _stored_response = ps_module.group_phase_results(ds)
+            if gres is None:
                 st.info("Pick the control group above and click **Run** to compare.")
                 st.stop()
 
-            gres = st.session_state.phase_shift_group_results
             per_day = gres["per_day"]
             control_map = gres.get("control_map") or {}
             single_control = gres["control_group"] if isinstance(gres["control_group"], str) else None
@@ -841,7 +831,7 @@ if _tab_results.open:
                 # per-fly violins below and nothing else.
                 _facet_spec, _facet_table = facet_panels.facet_controls(ds_pulse)
                 with _tab_prc:
-                    _pres = st.session_state.get("phase_shift_response")
+                    _pres = _stored_response
                     if not _pres:
                         st.info(
                             "No phase response computed yet — re-run the comparison on the "
@@ -1772,19 +1762,14 @@ if _tab_results.open:
                 with st.spinner(f"Measuring phase shifts for {n_total} flies..."):
                     try:
                         results = ps_module.compute_phase_shift_analysis(ds_pulse, **params)
-                        st.session_state.phase_shift_results = results
-
-                        # Record the parameters (scalars only) so the run is reproducible and the
-                        # sidebar can report the analysis as done. Results themselves stay in
-                        # session state — same convention as the Sleep Deprivation page.
-                        for key, value in results["params"].items():
-                            if value is None:
-                                continue
-                            ds.attrs[f"phase_shift_{key}"] = int(value) if isinstance(value, bool) else value
-                        ds.attrs["phase_shift_method"] = results["method"]
+                        # Stored ON the master dataset, with every parameter, so the
+                        # result survives a .nc reload and the exports can read it.
+                        ds = ps_module.add_fly_phase_results(
+                            st.session_state.dataset,
+                            results,
+                            rhythmic_only=bool(rhythmic_only and _has_ac),
+                        )
                         st.session_state.dataset = ds
-                        # Phase shift records its results in attrs, not data_vars — re-detect
-                        # so the home page's status grid reflects the run.
                         status.refresh(ds)
 
                         n_ok = int((results["per_fly"]["status"] == "ok").sum())
@@ -1797,11 +1782,11 @@ if _tab_results.open:
             # ============================================================
             # Section 5: Results
             # ============================================================
-            if "phase_shift_results" not in st.session_state:
+            results = ps_module.fly_phase_results(ds)
+            if results is None:
                 st.info("Set the method above and click **Run** to analyse the whole cohort.")
                 st.stop()
 
-            results = st.session_state.phase_shift_results
             per_fly = results["per_fly"]
 
             st.subheader("Results")

@@ -188,25 +188,20 @@ if sd_duration <= 0:
 if st.button("Run Sleep Deprivation Analysis", type="primary"):
     with st.spinner("Computing SD analysis..."):
         try:
-            results = sd_module.compute_sd_analysis(
-                ds,
+            # The result is stored ON the dataset (ARCHITECTURE rule 5), not in
+            # session state, so it survives a .nc save and reload and the exports
+            # can read it. add_sd_results drops any earlier run first.
+            ds = sd_module.add_sd_results(
+                st.session_state.dataset,
                 sd_start_zt_minutes=sd_start_zt,
                 sd_duration_minutes=sd_duration,
                 sd_day_index=sd_day_index,
                 bin_size_minutes=bin_size,
                 phase="LD",
             )
-            st.session_state.sd_results = results
-
-            # Store SD parameters in dataset attrs for reproducibility
-            ds.attrs["sd_day_number"] = int(sd_day)
-            ds.attrs["sd_start_zt_minutes"] = int(sd_start_zt)
-            ds.attrs["sd_duration_minutes"] = int(sd_duration)
-            ds.attrs["sd_bin_size_minutes"] = int(bin_size)
             st.session_state.dataset = ds
-            # SD records its results in attrs, not data_vars, so the status grid
-            # only learns about them if we re-detect here.
             status.refresh(ds)
+            results = sd_module.sd_results(ds)
 
             st.success(
                 f"Analysis complete: {results['n_baseline_days']} baseline day(s), "
@@ -220,11 +215,11 @@ if st.button("Run Sleep Deprivation Analysis", type="primary"):
 # ============================================================
 # Section 5: Results
 # ============================================================
-if "sd_results" not in st.session_state:
+results = sd_module.sd_results(ds)
+if results is None:
     st.info("Configure SD parameters above and click **Run** to see results.")
     st.stop()
 
-results = st.session_state.sd_results
 sd_params = results["sd_params"]
 baseline_prof = results["baseline_profile"]
 recovery_profs = results["recovery_profiles"]

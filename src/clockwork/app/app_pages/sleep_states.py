@@ -132,7 +132,7 @@ def _cached_chi_sq(fp, group, _cwt, states):
     the run became per genotype: without `group` the key is the same for every
     genotype and the first one's periodogram is served for all of them.
     """
-    return ultradian_rhythmicity_chi_sq(_cwt, states=states)
+    return ultradian_rhythmicity_chi_sq(_cwt, states=states, **ssm.ULTRADIAN_CHISQ_SETTINGS)
 
 
 # ---------------------------------------------------------------------------
@@ -889,6 +889,23 @@ if tab_scal.open:
         else:
             with st.spinner(f"Computing wavelet transforms for {cwt_group}…"):
                 cwt = _cwt_for(cwt_group, wanted_range)
+            if run_cwt and len(cwt.data_vars):
+                # The per-fly ultradian tests are kept ON the master dataset
+                # (ARCHITECTURE rules 5 and 11), replacing this group's earlier
+                # rows for this epoch, so they survive a .nc reload and the
+                # exports can read them. The surfaces themselves are too large to
+                # keep and stay in the cache.
+                with st.spinner("Testing each fly's ultradian amplitude…"):
+                    _master = ssm.add_ultradian_results(
+                        st.session_state.dataset,
+                        cwt,
+                        group=cwt_group,
+                        phase=phase_used,
+                        states=tuple(states_present),
+                        period_range=wanted_range,
+                    )
+                st.session_state.dataset = _master
+                st.session_state.analyses = detect_analyses(_master)
 
             st.caption(
                 f"{cwt_group} · {len(fly_ids)} flies · "
@@ -1049,7 +1066,9 @@ if tab_ultra.open:
                 if test == "Lomb-Scargle":
                     from clockwork.core.periodograms import ultradian_rhythmicity_ls
 
-                    ls = ultradian_rhythmicity_ls(cwt, states=tuple(states_present))
+                    ls = ultradian_rhythmicity_ls(
+                        cwt, states=tuple(states_present), **ssm.ULTRADIAN_LS_SETTINGS
+                    )
                     rows = [
                         {
                             "state": state,

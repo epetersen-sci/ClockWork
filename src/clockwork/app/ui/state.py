@@ -57,12 +57,8 @@ DERIVED_CACHE_KEYS = (
     "_hmm_zt_df",
     "cv_fold_df",
     "cv_summary_df",
-    # Sleep deprivation
-    "sd_results",
+    # Sleep deprivation (its result is on the dataset; see sleep_deprivation.sd_results)
     "sd_config",
-    # Phase shift
-    "phase_shift_results",
-    "phase_shift_group_results",
     # Preprocessing UI bits
     "show_preprocessing_heatmap",
     "_heatmap_var_last",

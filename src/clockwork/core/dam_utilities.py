@@ -1273,6 +1273,26 @@ def drop_analysis_outputs(ds):
     return out, dropped + coords + attrs
 
 
+def drop_outputs_with_prefix(ds, prefixes):
+    """``ds`` without anything an analysis wrote under ``prefixes``: its data
+    variables, coords, attrs and the tables ``result_tables`` stores (whose
+    variables and row dimensions share the prefix).
+
+    The one way an analysis clears its previous result before storing a new one
+    (ARCHITECTURE rule 7), and the way an upstream step clears the results that
+    depend on it (rule 8) — e.g. re-detecting sleep drops the sleep-deprivation
+    result computed from the old masks.
+    """
+    prefixes = tuple(prefixes)
+    names = [str(v) for v in ds.variables if str(v).startswith(prefixes)]
+    out = ds.drop_vars(names) if names else ds
+    attrs = {k: v for k, v in out.attrs.items() if not str(k).startswith(prefixes)}
+    if len(attrs) != len(out.attrs):
+        out = out.copy()
+        out.attrs = attrs
+    return out
+
+
 def curate_dead_animals(
     data,
     mov_column="moving",

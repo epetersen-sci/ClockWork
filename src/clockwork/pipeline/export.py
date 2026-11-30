@@ -40,7 +40,11 @@ def config_from_dataset(ds: xr.Dataset) -> tuple[ExperimentConfig, list[str]]:
         )
     period = PeriodConfig.from_attrs(attrs, coords=list(ds.coords))
     hmm = HmmConfig.from_attrs(attrs)
-    for name, label in (("phase_shift_", "Phase shift"), ("sd_", "Sleep deprivation")):
+    for name, label in (
+        ("phase_shift_", "Phase shift"),
+        ("sd_", "Sleep deprivation"),
+        ("sleep_ultradian_", "The ultradian tests (Sleep states)"),
+    ):
         if any(str(k).startswith(name) for k in attrs):
             notes.append(f"{label} was run on this dataset; it is GUI-only, so it is not in this file.")
     config = ExperimentConfig(
