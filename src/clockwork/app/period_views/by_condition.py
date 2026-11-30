@@ -40,7 +40,8 @@ def render(ctx, per_fly, value_col, *, title, y_title, key, y_from_zero, family=
             stats=results,
         )
         for _, fig in pairs:
-            fig.update_layout(meta={"base_title": title})  # names the all-panels image
+            meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+            fig.update_layout(meta={**meta, "base_title": title})  # names the all-panels image
         facet_panels.render_panels(pairs, ctx.facet_spec, ctx.period_ds, key=key, filename=key)
         stats_ui.notice(results)
         return [r for r in results if r is not None]

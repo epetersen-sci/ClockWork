@@ -8,6 +8,7 @@ the rotated genotype names, Plotly dropped every other name, and the letters
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import pytest
 
 from clockwork.core import plotting
 from clockwork.core.group_stats import GroupStats
@@ -75,3 +76,43 @@ class TestAxisMargins:
         fig.update_xaxes(automargin=False)
         plotting.keep_text_apart(fig)
         assert fig.layout.xaxis.automargin is False
+
+
+class TestStatsSwitch:
+    """The sidebar's "Show statistics on graphs": off strips the marks, nothing else."""
+
+    def test_without_stats_removes_every_mark(self):
+        fig = _violins(GENOTYPES, ["abde", "bcde"] * 7)
+        n_violins = sum(t.type == "violin" for t in fig.data)
+        plotting.without_stats(fig)
+        assert not _letters(fig)
+        assert not any(t.name == plotting.STATS_MARK for t in fig.data)
+        assert sum(t.type == "violin" for t in fig.data) == n_violins
+
+    def test_brackets_go_too(self):
+        rng = np.random.default_rng(1)
+        df = pd.DataFrame([(g, rng.normal(m, 10)) for g, m in (("a", 0), ("b", 100)) for _ in range(8)],
+                          columns=["g", "v"])
+        stats = GroupStats("x", ["a", "b"], "t", 1.0, (1,), 0.001, pairs=[("a", "b", 0.001)])
+        fig, _ = plotting.group_violins(df, "v", group_col="g", stats=stats)
+        assert fig.layout.shapes
+        plotting.without_stats(fig)
+        assert not fig.layout.shapes
+        assert not [a for a in fig.layout.annotations if a.name == plotting.STATS_MARK]
+
+    def test_rayleigh_line_leaves_the_title(self):
+        fig = go.Figure()
+        fig.update_layout(title="Rings<br><sup>Rayleigh: p = 0.01</sup>",
+                          meta={"title_without_stats": "Rings"})
+        plotting.without_stats(fig)
+        assert fig.layout.title.text == "Rings"
+
+    @pytest.mark.parametrize("shown", [True, False])
+    def test_plotly_chart_follows_the_switch(self, monkeypatch, shown):
+        from clockwork.app.ui import charts
+
+        drawn = []
+        monkeypatch.setattr(charts.st, "plotly_chart", lambda fig, **kw: drawn.append(fig))
+        monkeypatch.setattr(charts.st, "session_state", {charts.SHOW_STATS_KEY: shown})
+        charts.plotly_chart(_violins(GENOTYPES, ["abde", "bcde"] * 7))
+        assert bool(_letters(drawn[0])) is shown

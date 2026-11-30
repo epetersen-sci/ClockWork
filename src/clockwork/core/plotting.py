@@ -1173,6 +1173,25 @@ def _every_category_label(fig, labels):
     return fig
 
 
+#: ``name`` of every statistics mark (bracket, star, letter, p-value and the
+#: invisible marker that keeps them in range), so :func:`without_stats` can find them.
+STATS_MARK = "group_stats"
+_STATS_MARKS = {STATS_MARK, "group_letters"}
+
+
+def without_stats(fig):
+    """Remove the statistics marks from ``fig`` (in place) — the app's "Show
+    statistics on graphs" switch. The tests still run; the notice under the
+    figure and the workbook's Stats sheet are unaffected."""
+    fig.layout.annotations = [a for a in fig.layout.annotations if a.name not in _STATS_MARKS]
+    fig.layout.shapes = [sh for sh in fig.layout.shapes if sh.name not in _STATS_MARKS]
+    fig.data = [t for t in fig.data if t.name not in _STATS_MARKS]
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    if "title_without_stats" in meta:
+        fig.update_layout(title_text=meta["title_without_stats"])
+    return fig
+
+
 def keep_text_apart(fig):
     """Let every axis claim the margin its tick labels and title need.
 
@@ -1893,6 +1912,7 @@ def rebound_bar_plot(rebound_df, title="Sleep Rebound per State", stats=None):
                         text=gs.pair_label(result.pvalue),
                         showarrow=False,
                         font=dict(size=11),
+                        name=STATS_MARK,
                     )
                 )
 
@@ -3086,6 +3106,7 @@ def polar_gating_plot(
     domain_x = (0.0, 1.0)
     domain_y = (0.14, 1.0)
     layout["domain"] = dict(x=list(domain_x), y=list(domain_y))
+    plain_title = title  # without the Rayleigh line, for without_stats
     if rayleigh:
         from clockwork.core import group_stats as gs
 
@@ -3098,6 +3119,7 @@ def polar_gating_plot(
             title = f"{title}<br><sup>{gs.RAYLEIGH}: {' · '.join(parts)}</sup>"
     fig.update_layout(
         title=title,
+        meta={"title_without_stats": plain_title},
         polar=layout,
         showlegend=True,
         legend=BOTTOM_LEGEND,
@@ -3540,6 +3562,7 @@ def _add_significance_brackets(
             y0=current_y,
             y1=current_y,
             line=dict(color="black", width=1),
+            name=STATS_MARK,
         )
         # Tick down on each end
         for xt in (x_left, x_right):
@@ -3552,6 +3575,7 @@ def _add_significance_brackets(
                 y0=current_y,
                 y1=current_y - y_step * 0.3,
                 line=dict(color="black", width=1),
+                name=STATS_MARK,
             )
         fig.add_annotation(
             xref=xref,
@@ -3561,6 +3585,7 @@ def _add_significance_brackets(
             text=pr["stars"],
             showarrow=False,
             font=dict(size=14, color="black"),
+            name=STATS_MARK,
         )
         current_y += y_step
     return current_y
@@ -4830,11 +4855,13 @@ def phase_response_curve(
                 y=float(tops[i]) + 0.03 * span,
                 text=gs.pair_label(r.pvalue), showarrow=False, yanchor="bottom",
                 font=dict(size=12, color=colour_of.get(str(key[0]) if key else "", "#222222")),
+                name=STATS_MARK,
             )
         fig.add_trace(
             go.Scatter(
                 x=[zts[0]], y=[float(np.nanmax(tops)) + 0.12 * span], mode="markers",
                 marker=dict(opacity=0, size=1), hoverinfo="skip", showlegend=False,
+                name=STATS_MARK,
             )
         )
     # Zero is where an unpulsed fly sits by construction, so it is the line the
@@ -5039,14 +5066,14 @@ def phase_response_violins(
             if col in order:
                 fig.add_annotation(
                     x=col, y=hi + 0.05 * span, text="<br>".join(texts), showarrow=False,
-                    yanchor="bottom", font=dict(size=11, color="#222222"),
+                    yanchor="bottom", font=dict(size=11, color="#222222"), name=STATS_MARK,
                 )
         if labels:
             fig.add_trace(
                 go.Scatter(
                     x=[order[0]], y=[hi + (0.12 + 0.07 * max(map(len, labels.values()))) * span],
                     mode="markers", marker=dict(opacity=0, size=1), hoverinfo="skip",
-                    showlegend=False,
+                    showlegend=False, name=STATS_MARK,
                 )
             )
     return fig, drawn
@@ -5136,10 +5163,12 @@ def add_group_stats(
             xa, xb = sorted((x_of[a], x_of[b]))
             y = hi + span * (0.08 + 0.16 * level)
             for x0, y0, x1, y1 in ((xa, y - tick, xa, y), (xa, y, xb, y), (xb, y, xb, y - tick)):
-                fig.add_shape(type="line", x0=x0, y0=y0, x1=x1, y1=y1, line=line, **sub)
+                fig.add_shape(
+                    type="line", x0=x0, y0=y0, x1=x1, y1=y1, line=line, name=STATS_MARK, **sub
+                )
             fig.add_annotation(
                 x=(xa + xb) / 2, y=y, text=gs.pair_label(p), showarrow=False,
-                yanchor="bottom", font=dict(size=12, color="#222222"), **sub,
+                yanchor="bottom", font=dict(size=12, color="#222222"), name=STATS_MARK, **sub,
             )
             top = y + 0.1 * span
     elif stats.marks == "letters":
@@ -5167,7 +5196,7 @@ def add_group_stats(
         fig.add_annotation(
             x=float(np.mean(list(x_of.values()))) if x_of else 0, y=y,
             text=stats.omnibus_label, showarrow=False, yanchor="bottom",
-            font=dict(size=12, color="#222222"), **sub,
+            font=dict(size=12, color="#222222"), name=STATS_MARK, **sub,
         )
         top = y + 0.08 * span
 
@@ -5184,7 +5213,7 @@ def add_group_stats(
         fig.add_trace(
             go.Scatter(
                 x=[anchor], y=[top], mode="markers", marker=dict(opacity=0, size=1),
-                hoverinfo="skip", showlegend=False,
+                hoverinfo="skip", showlegend=False, name=STATS_MARK,
             ),
             **sub,
         )
