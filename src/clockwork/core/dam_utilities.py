@@ -1238,7 +1238,8 @@ ANALYSIS_PREFIXES = (
     "sleep_",
     "prep_",
 )
-_ANALYSIS_ATTRS = ("preprocess_config", "phase_used")
+# large_components_omitted: once every result is gone, no large one is "left out".
+_ANALYSIS_ATTRS = ("preprocess_config", "phase_used", "large_components_omitted")
 
 
 def drop_analysis_outputs(ds):

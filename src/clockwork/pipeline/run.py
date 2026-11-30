@@ -50,7 +50,10 @@ from clockwork.pipeline.experiment import (
 from clockwork.pipeline.hmm import run_hmm
 from clockwork.pipeline.period import run_period
 from clockwork.pipeline.report import RunRecord, build_report
-from clockwork.pipeline.scalograms import save_group_average_scalograms
+from clockwork.pipeline.scalograms import (
+    add_group_average_scalograms,
+    save_group_average_scalograms,
+)
 from clockwork.pipeline.sleep import detect_sleep
 
 #: The attr the resolved config is stored under on the saved dataset.
@@ -204,6 +207,11 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
                 scalogram_arrays, str(out_dir / "scalograms"), ds=ds, timestamp=False
             )
             record.scalograms = outputs.scalograms
+            # And the arrays on the dataset, as the Period page keeps them.
+            rhythmic = an.period.methods.cwt.scalogram_flies == "rhythmic"
+            ds = add_group_average_scalograms(
+                ds, scalogram_arrays, flag="ac_rhythmic" if rhythmic else None
+            )
 
     resolved = resolved_config(cfg, group_columns=dam_utilities.get_group_columns(ds) or None)
     prov = provenance() | {

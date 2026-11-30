@@ -15,7 +15,7 @@ import streamlit as st
 from clockwork.app import export_helpers as ex
 from clockwork.app.ui import charts, facet_panels
 from clockwork.app.ui.filters import resolve_group_coord
-from clockwork.core import facets, plotting
+from clockwork.core import facets, large_components, plotting
 from clockwork.core.dataset_meta import dataset_fingerprint
 
 
@@ -167,7 +167,14 @@ def render(ctx):
             elif "mesa_periodogram" in ds.data_vars:
                 var = "mesa_periodogram"
         if var not in ds.data_vars or axis_name not in ds.coords:
-            st.info(f"No {title} periodogram stored yet — run it on the **Analysis** tab.")
+            if large_components.was_omitted(ds, "spectra"):
+                st.info(
+                    f"This dataset was saved without its spectra (**Save large "
+                    f"components** was off), so there is no {title} curve to draw. "
+                    "Re-run it on the **Analysis** tab to see it."
+                )
+            else:
+                st.info(f"No {title} periodogram stored yet — run it on the **Analysis** tab.")
             st.divider()
             continue
         any_run = True

@@ -71,7 +71,7 @@ def carry_over(rebuilt: xr.Dataset, current: xr.Dataset) -> tuple[xr.Dataset, li
     lost = []
     if any(str(v).startswith("hmm_") for v in current.data_vars):
         lost.append("the HMM (its model is fitted per group or pooled across flies)")
-    if "cwt_group_average_paths" in current.attrs:
+    if "cwt_group_average_paths" in current.attrs or "cwt_scalogram_index__table" in current.attrs:
         lost.append("the CWT group-averaged scalograms")
     if any(str(k).startswith("sd_") for k in current.attrs):
         lost.append("sleep deprivation")

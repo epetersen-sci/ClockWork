@@ -136,8 +136,8 @@ SLEEP_STATE_OUTPUTS = ("sleep_short", "sleep_intermediate", "sleep_long", "sleep
 #: Stored results computed FROM the sleep masks (ARCHITECTURE rule 8). Re-detecting
 #: sleep drops them all, since they describe the old masks; re-cutting the states
 #: drops only those built on the states.
-SLEEP_DEPENDENT_PREFIXES = ("sd_", "sleep_ultradian_")
-STATE_DEPENDENT_PREFIXES = ("sleep_ultradian_",)
+SLEEP_DEPENDENT_PREFIXES = ("sd_", "sleep_ultradian_", "sleep_wavelet_")
+STATE_DEPENDENT_PREFIXES = ("sleep_ultradian_", "sleep_wavelet_")
 
 
 def reclassify_sleep_states(ds, short_max_min=30, inter_max_min=60):

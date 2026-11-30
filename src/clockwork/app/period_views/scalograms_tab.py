@@ -5,6 +5,7 @@ follow a rhythmic call made after the CWT ran — autocorrelation's, typically,
 which is only classified on the Rhythmicity cutoff tab.
 """
 
+import io
 import os
 
 import numpy as np
@@ -65,6 +66,11 @@ def _group_averages(ds, groups):
             "Averaged Scalograms",
         )
         saved = export_helpers.save_group_average_scalograms(averages, out_dir, ds=ds)
+        # The arrays are kept ON the master too (a large component: Save & export
+        # can leave them out of the file), so a reloaded .nc still has them.
+        st.session_state.dataset = scalograms.add_group_average_scalograms(
+            _master(), averages, flag=flag
+        )
         st.session_state[_RESULT_KEY] = {
             "flag": flag,
             "saved": saved,
@@ -74,6 +80,7 @@ def _group_averages(ds, groups):
 
     result = st.session_state.get(_RESULT_KEY)
     if not result:
+        _stored(ds)
         return
     who = "all flies" if result["flag"] is None else flags.get(result["flag"], result["flag"])
     st.caption(
@@ -85,6 +92,31 @@ def _group_averages(ds, groups):
         with cols[i % 2]:
             if os.path.exists(item["png"]):
                 st.image(item["png"], caption=f"{item['group']} — {n} of {total} flies")
+
+
+def _stored(ds):
+    """The averages kept on the dataset, drawn when this session has not made any
+    (a reloaded .nc). Rendered in memory; nothing is written."""
+    stored = scalograms.stored_group_average_scalograms(_master())
+    if not stored:
+        return
+    st.caption("Averages stored with this dataset:")
+    cols = st.columns(2)
+    for i, avg in enumerate(stored):
+        buf = io.BytesIO()
+        plotting.save_group_average_scalogram_png(
+            avg["mean_power"],
+            avg["period_axis"],
+            avg["time_h"],
+            group_label=avg["group"],
+            n_flies=avg["n_flies"],
+            out_png_path=buf,
+            period_range=avg["period_range"],
+            phase_label=avg["phase_label"],
+        )
+        who = "all flies" if avg["flag"] is None else scalograms.RHYTHMIC_FLAGS.get(avg["flag"], avg["flag"])
+        with cols[i % 2]:
+            st.image(buf.getvalue(), caption=f"{avg['group']} — {avg['n_flies']} flies ({who})")
 
 
 def _single_fly(ds, groups):

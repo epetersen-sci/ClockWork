@@ -721,7 +721,18 @@ CWT_RUNS = "sleep_states_cwt_runs"
 
 
 def _cwt_runs():
-    return st.session_state.setdefault(CWT_RUNS, {})
+    runs = st.session_state.setdefault(CWT_RUNS, {})
+    # Runs stored on the dataset count as run: a reloaded .nc that kept them
+    # shows them straight away (see _cwt_for).
+    stored = ssm.wavelet_runs(st.session_state.dataset)
+    if stored is not None:
+        for row in stored.to_dict("records"):
+            if row["phase"] == phase_used:
+                runs.setdefault(
+                    (fp, row["group"], row["phase"]),
+                    (float(row["min_period_hours"]), float(row["max_period_hours"])),
+                )
+    return runs
 
 
 def _runs_here():
@@ -784,7 +795,17 @@ def _cached_cwt(fp, _ds, fly_ids, states, p_range, phase):
 
 
 def _cwt_for(group, p_range):
-    """One genotype's surfaces — instant on a cache hit."""
+    """One genotype's surfaces: the run stored on the dataset when it was made
+    with these flies and this range, else computed (instant on a cache hit)."""
+    stored = ssm.stored_wavelet_run(
+        st.session_state.dataset,
+        group=group,
+        phase=phase_used,
+        period_range=p_range,
+        fly_ids=_fly_ids_for(group),
+    )
+    if stored is not None:
+        return stored
     return _cached_cwt(
         fp,
         phase_ds,
@@ -890,11 +911,11 @@ if tab_scal.open:
             with st.spinner(f"Computing wavelet transforms for {cwt_group}…"):
                 cwt = _cwt_for(cwt_group, wanted_range)
             if run_cwt and len(cwt.data_vars):
-                # The per-fly ultradian tests are kept ON the master dataset
-                # (ARCHITECTURE rules 5 and 11), replacing this group's earlier
-                # rows for this epoch, so they survive a .nc reload and the
-                # exports can read them. The surfaces themselves are too large to
-                # keep and stay in the cache.
+                # The run and the per-fly ultradian tests are kept ON the master
+                # dataset (ARCHITECTURE rules 5 and 11), replacing this group's
+                # earlier run for this epoch, so they survive a .nc reload and the
+                # exports can read them. The run is a large component: Save &
+                # export can leave it out of the file.
                 with st.spinner("Testing each fly's ultradian amplitude…"):
                     _master = ssm.add_ultradian_results(
                         st.session_state.dataset,
@@ -903,6 +924,14 @@ if tab_scal.open:
                         phase=phase_used,
                         states=tuple(states_present),
                         period_range=wanted_range,
+                    )
+                    _master = ssm.add_wavelet_run(
+                        _master,
+                        cwt,
+                        group=cwt_group,
+                        phase=phase_used,
+                        period_range=wanted_range,
+                        fly_ids=fly_ids,
                     )
                 st.session_state.dataset = _master
                 st.session_state.analyses = detect_analyses(_master)

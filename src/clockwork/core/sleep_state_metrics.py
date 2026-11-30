@@ -752,3 +752,85 @@ def ultradian_results(ds):
     from clockwork.core import result_tables as rt
 
     return rt.get_table(ds, ULTRADIAN_TABLE), rt.get_table(ds, ULTRADIAN_RUNS)
+
+
+# ---------------------------------------------------------------------------
+# The sleep-state wavelet runs themselves (a large component)
+# ---------------------------------------------------------------------------
+#
+# One run per group and epoch, each the dataset sleep_cwt_analysis returned,
+# stored whole with result_tables.put_dataset. They are what the Scalograms and
+# Ultradian tabs draw, so a reloaded dataset that kept them shows both tabs
+# without recomputing. They are large (an averaged surface per state, ~20 MB for
+# four states over ten days), so Save & export can leave them out of the file.
+
+WAVELET_PREFIX = "sleep_wavelet_"
+WAVELET_RUNS = WAVELET_PREFIX + "runs"
+
+
+def wavelet_runs(ds):
+    """The stored wavelet runs: group, phase, period range, flies, storage name."""
+    from clockwork.core import result_tables as rt
+
+    return rt.get_table(ds, WAVELET_RUNS)
+
+
+def add_wavelet_run(master, cwt, *, group, phase, period_range, fly_ids):
+    """``master`` with one group's wavelet run stored, replacing that group's
+    earlier run for the same epoch."""
+    from clockwork.core import result_tables as rt
+
+    runs = wavelet_runs(master)
+    if runs is None:
+        runs = pd.DataFrame(
+            {
+                "group": pd.Series([], dtype=object),
+                "phase": pd.Series([], dtype=object),
+                "min_period_hours": pd.Series([], dtype=float),
+                "max_period_hours": pd.Series([], dtype=float),
+                "fly_ids": pd.Series([], dtype=object),
+                "name": pd.Series([], dtype=object),
+            }
+        )
+    same = (runs["group"] == str(group)) & (runs["phase"] == str(phase))
+    if same.any():
+        name = str(runs.loc[same, "name"].iloc[0])
+        runs = runs[~same]
+    else:
+        taken = {str(n) for n in runs["name"]}
+        name = next(f"{WAVELET_PREFIX}r{i}" for i in range(len(taken) + 1) if f"{WAVELET_PREFIX}r{i}" not in taken)
+    row = pd.DataFrame(
+        {
+            "group": pd.Series([str(group)], dtype=object),
+            "phase": pd.Series([str(phase)], dtype=object),
+            "min_period_hours": [float(period_range[0])],
+            "max_period_hours": [float(period_range[1])],
+            "fly_ids": pd.Series([[str(f) for f in fly_ids]], dtype=object),
+            "name": pd.Series([name], dtype=object),
+        }
+    )
+    runs = pd.concat([runs, row], ignore_index=True)
+    out = rt.put_dataset(master, name, cwt, description=f"Sleep-state wavelet run: {group}, {phase}")
+    return rt.put_table(out, WAVELET_RUNS, runs, description="The stored sleep-state wavelet runs")
+
+
+def stored_wavelet_run(ds, *, group, phase, period_range=None, fly_ids=None):
+    """The stored run for ``group`` and ``phase`` as ``sleep_cwt_analysis``
+    returned it, or None. With ``period_range`` / ``fly_ids`` given, only a run
+    made with exactly those counts."""
+    from clockwork.core import result_tables as rt
+
+    runs = wavelet_runs(ds)
+    if runs is None:
+        return None
+    for row in runs.to_dict("records"):
+        if row["group"] != str(group) or row["phase"] != str(phase):
+            continue
+        if period_range is not None and (
+            float(row["min_period_hours"]), float(row["max_period_hours"])
+        ) != (float(period_range[0]), float(period_range[1])):
+            return None
+        if fly_ids is not None and list(row["fly_ids"]) != [str(f) for f in fly_ids]:
+            return None
+        return rt.get_dataset(ds, row["name"])
+    return None

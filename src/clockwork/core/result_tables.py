@@ -201,3 +201,85 @@ def table_names(ds: xr.Dataset, prefix: str = "") -> list[str]:
         for k in ds.attrs
         if str(k).endswith(_TABLE_ATTR) and str(k).startswith(prefix)
     ]
+
+
+# ---------------------------------------------------------------------------
+# Whole result datasets
+# ---------------------------------------------------------------------------
+#
+# Some results are a small dataset of their own, on axes the master does not have:
+# a wavelet run's averaged surfaces (period x time bin), or a group's averaged
+# scalogram. put_dataset stores one under a name, every variable and dimension
+# renamed ``<name>__<original>`` so two runs never share an axis, and get_dataset
+# gives it back under its own names. An ``id`` axis is renamed too: such a result
+# covers some of the flies, and sharing the master's ``id`` would reindex one onto
+# the other.
+
+_DATASET_ATTR = "__dataset"
+
+
+def _sub(name, item):
+    return f"{name}__{item}"
+
+
+def drop_dataset(ds: xr.Dataset, name: str) -> xr.Dataset:
+    """``ds`` without the stored dataset ``name`` (a no-op when it has none)."""
+    meta = loads(ds.attrs.get(name + _DATASET_ATTR))
+    if meta is None:
+        return ds
+    names = [_sub(name, v) for v in meta["variables"] if _sub(name, v) in ds.variables]
+    out = ds.drop_vars(names).copy()
+    out.attrs = {k: v for k, v in out.attrs.items() if k != name + _DATASET_ATTR}
+    return out
+
+
+def put_dataset(ds: xr.Dataset, name: str, sub: xr.Dataset, *, description: str = "") -> xr.Dataset:
+    """``ds`` with ``sub`` stored as the dataset ``name``, replacing any earlier one."""
+    out = drop_dataset(ds, name)
+    renamed = sub.rename(
+        {**{d: _sub(name, d) for d in sub.dims}, **{v: _sub(name, v) for v in sub.variables if v not in sub.dims}}
+    )
+    renamed.attrs = {}
+    out = xr.merge([out, renamed], compat="no_conflicts", join="exact", combine_attrs="override")
+    out.attrs[name + _DATASET_ATTR] = json.dumps(
+        {
+            "variables": [str(v) for v in sub.variables],
+            "coords": [str(c) for c in sub.coords],
+            "attrs": jsonable(dict(sub.attrs)),
+            "description": description,
+        }
+    )
+    return out
+
+
+def get_dataset(ds: xr.Dataset, name: str) -> xr.Dataset | None:
+    """The dataset stored as ``name``, under its own names, or None."""
+    meta = loads(ds.attrs.get(name + _DATASET_ATTR))
+    if meta is None:
+        return None
+    prefix = _sub(name, "")
+    stored = [_sub(name, v) for v in meta["variables"]]
+    part = ds[[v for v in stored if v in ds.data_vars]]
+    extra = [c for c in stored if c in ds.coords and c not in part.variables]
+    if extra:
+        part = part.assign_coords({c: ds[c] for c in extra})
+    # Only the stored dataset's own variables: drop the master's coords it picked up.
+    part = part.drop_vars([v for v in part.variables if not str(v).startswith(prefix)])
+    out = part.rename(
+        {
+            **{d: str(d)[len(prefix):] for d in part.dims},
+            **{v: str(v)[len(prefix):] for v in part.variables},
+        }
+    )
+    out = out.set_coords([c for c in meta["coords"] if c in out.variables])
+    out.attrs = dict(meta["attrs"])
+    return out
+
+
+def dataset_names(ds: xr.Dataset, prefix: str = "") -> list[str]:
+    """The datasets stored on ``ds`` whose name starts with ``prefix``."""
+    return [
+        str(k)[: -len(_DATASET_ATTR)]
+        for k in ds.attrs
+        if str(k).endswith(_DATASET_ATTR) and str(k).startswith(prefix)
+    ]

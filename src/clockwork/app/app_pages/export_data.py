@@ -10,7 +10,7 @@ from clockwork.app import export_helpers
 from clockwork.app.analysis_detection import detect_analyses
 from clockwork.app.ui import experiment
 from clockwork.app.ui.guards import require_dataset
-from clockwork.core import dam_utilities, sleep_analysis
+from clockwork.core import dam_utilities, large_components, sleep_analysis
 from clockwork.core.dataset_meta import is_split_applied
 from clockwork.core.load_and_save_datasets import save_dataset_to_netcdf
 from clockwork.pipeline import tables as pipeline_tables
@@ -77,6 +77,41 @@ if tab_dataset.open:
         else:
             save_phase_datasets = False
 
+        # The large parts of the dataset — per-fly time series and spectra, wavelet
+        # surfaces — are what figures are drawn from, not numbers anyone reports.
+        # Listed with their size so leaving them out is an informed choice.
+        _large = large_components.present(ds)
+        if _large:
+            save_large = st.checkbox(
+                "Save large components",
+                value=True,
+                key="save_large_components",
+                persist_state="session",
+                help="Untick to leave these out of the file. Every period, call, table "
+                "and per-fly result is kept either way; what goes is the material "
+                "figures are drawn from, so the pages that draw it ask for a re-run.",
+            )
+            st.caption(
+                f"About {large_components.describe_size(sum(n for _, n in _large))} "
+                "before compression:"
+            )
+            st.markdown(
+                "\n".join(
+                    f"- **{comp.label}** ({large_components.describe_size(n)}): "
+                    f"{comp.description} *Needed for:* {comp.needed_for}"
+                    for comp, n in _large
+                )
+            )
+        else:
+            save_large = True
+
+        def _for_file(dataset):
+            """The dataset as it goes into the file: the large components left out
+            when unticked, and the record of what is missing kept current."""
+            if save_large:
+                return large_components.keep_record(dataset)
+            return large_components.drop(dataset)
+
         if st.button("Save NetCDF", key="save_nc"):
             if not save_dir:
                 st.error("Please provide an output directory.")
@@ -85,7 +120,9 @@ if tab_dataset.open:
                 full_path = os.path.join(save_dir, f"{save_filename}.nc")
                 with st.spinner(f"Saving to {full_path}..."):
                     try:
-                        save_dataset_to_netcdf(ds, f"{save_filename}.nc", output_dir=save_dir)
+                        save_dataset_to_netcdf(
+                            _for_file(ds), f"{save_filename}.nc", output_dir=save_dir
+                        )
                         st.session_state.dataset_path = full_path
                         st.success(f"Saved master dataset to {full_path}")
 
@@ -101,7 +138,7 @@ if tab_dataset.open:
                                 with st.spinner(f"Slicing {_phase} phase…"):
                                     _phase_ds = export_helpers.phase_slice(ds, _phase)
                                 save_dataset_to_netcdf(
-                                    _phase_ds,
+                                    _for_file(_phase_ds),
                                     f"{save_filename}_{_phase}.nc",
                                     output_dir=save_dir,
                                 )
