@@ -172,14 +172,17 @@ def render_panels(panel_figs, spec, ds, *, key, filename, grid=True):
     ncols = max(1, min(spec.ncols, len(panel_figs)))
     for start in range(0, len(panel_figs), ncols):
         row = panel_figs[start : start + ncols]
+        if start:
+            # A clear gap between rows, so one row's legend and the next row's
+            # titles never read as one block.
+            st.space("medium")
         cols = st.columns(ncols)
         for col, (panel, fig) in zip(cols, row):
             if ncols > 1:
-                # A side legend eats half a narrow column; under the plot it doesn't.
-                fig.update_layout(
-                    legend=dict(orientation="h", yanchor="top", y=-0.22, x=0),
-                    margin=dict(l=50, r=10, t=50, b=40),
-                )
+                # A side legend eats half a narrow column; under the plot it
+                # doesn't. legend_below gives its rows room under the axis title.
+                fig.update_layout(margin=dict(l=50, r=10, t=50))
+                plotting.legend_below(fig)
             with col:
                 charts.plotly_chart(
                     fig,

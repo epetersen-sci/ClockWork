@@ -116,3 +116,38 @@ class TestStatsSwitch:
         monkeypatch.setattr(charts.st, "session_state", {charts.SHOW_STATS_KEY: shown})
         charts.plotly_chart(_violins(GENOTYPES, ["abde", "bcde"] * 7))
         assert bool(_letters(drawn[0])) is shown
+
+
+class TestLegendBelow:
+    """A horizontal legend under the plot gets room for every row it has."""
+
+    @staticmethod
+    def _lines(n, name="geno{} (n=16)"):
+        fig = go.Figure([go.Scatter(x=[0, 1], y=[0, 1], name=name.format(i)) for i in range(n)])
+        fig.update_layout(height=380, legend=dict(orientation="h", y=-0.22), margin=dict(b=40))
+        return fig
+
+    def test_fourteen_entries_grow_the_figure_not_shrink_the_plot(self):
+        fig = plotting.keep_text_apart(self._lines(14))
+        plot_px = fig.layout.height - fig.layout.margin.b - (fig.layout.margin.t or 100)
+        assert fig.layout.legend.yref == "container" and fig.layout.legend.y == 0
+        assert fig.layout.margin.b >= 7 * plotting.LEGEND_ROW_PX + 50, "seven rows, plus the axis"
+        assert plot_px >= 380 - 40 - 100, "the plot keeps the height it had"
+
+    def test_long_names_go_one_to_a_row(self):
+        two = plotting.legend_below(self._lines(6))
+        one = plotting.legend_below(self._lines(6, "dsOpa1(32358)+Ldhmut {}"))
+        assert one.layout.margin.b > two.layout.margin.b
+        assert one.layout.legend.entrywidth > 0.9
+
+    def test_running_twice_changes_nothing(self):
+        fig = plotting.legend_below(self._lines(14))
+        h, b = fig.layout.height, fig.layout.margin.b
+        plotting.keep_text_apart(fig)
+        assert (fig.layout.height, fig.layout.margin.b) == (h, b)
+
+    def test_side_and_top_legends_are_left_alone(self):
+        fig = self._lines(14)
+        fig.update_layout(legend=dict(orientation="v", y=1))
+        plotting.keep_text_apart(fig)
+        assert fig.layout.height == 380

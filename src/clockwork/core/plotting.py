@@ -1192,6 +1192,75 @@ def without_stats(fig):
     return fig
 
 
+LEGEND_ROW_PX = 21  # one row of legend entries at the default 12 px font
+_AXIS_BELOW_PX = 58  # x tick labels plus the axis title, unrotated
+_DEFAULT_HEIGHT = 450  # Plotly's own, when a figure sets none
+
+
+def _legend_entries(fig):
+    """The names the legend will list, one per legend group."""
+    if fig.layout.showlegend is False:
+        return []
+    seen, names = set(), []
+    for t in fig.data:
+        if t.showlegend is False or not t.name or t.name in _STATS_MARKS:
+            continue
+        key = t.legendgroup or t.name
+        if key not in seen:
+            seen.add(key)
+            names.append(str(t.name))
+    return names
+
+
+def _legend_is_below(legend):
+    if legend.orientation != "h":
+        return False
+    if legend.yref == "container":
+        return legend.y is not None and legend.y <= 0.1
+    return legend.y is not None and legend.y < 0
+
+
+def _rotated_label_px(axis):
+    """Extra height rotated tick labels take below the plot."""
+    angle = abs(axis.tickangle or 0)
+    if not angle:
+        return 0
+    labels = list(axis.ticktext or axis.categoryarray or [])
+    longest = max((len(str(lbl)) for lbl in labels), default=0)
+    return int(longest * 6.5 * np.sin(np.radians(angle)))
+
+
+def legend_below(fig):
+    """Put the legend under the x-axis title with room for every row of it.
+
+    A horizontal legend under the plot was given a fixed margin (or a fixed
+    fraction of the height) that fits four entries. Fourteen genotypes made
+    seven rows, which ran up over the axis title and down into the next row of
+    panels. Here the entries go two to a row (one when names are long), the
+    rows are counted, and the bottom margin and the figure's height both grow
+    by what they need, so the plot keeps its size.
+    """
+    names = _legend_entries(fig)
+    if not names:
+        return fig
+    per_row = 2 if max(map(len, names)) <= 18 else 1
+    rows = -(-len(names) // per_row)
+    legend_px = rows * LEGEND_ROW_PX + 8
+    axis_px = _AXIS_BELOW_PX + _rotated_label_px(fig.layout.xaxis)
+    bottom = axis_px + legend_px
+    old_bottom = fig.layout.margin.b if fig.layout.margin.b is not None else 80
+    fig.update_layout(
+        legend=dict(
+            orientation="h", x=0, xanchor="left",
+            yref="container", y=0, yanchor="bottom",
+            entrywidth=0.98 / per_row, entrywidthmode="fraction",
+        ),
+        margin=dict(b=bottom),
+        height=(fig.layout.height or _DEFAULT_HEIGHT) + max(0, bottom - old_bottom),
+    )
+    return fig
+
+
 def keep_text_apart(fig):
     """Let every axis claim the margin its tick labels and title need.
 
@@ -1206,6 +1275,9 @@ def keep_text_apart(fig):
             axis = fig.layout[name]
             if axis.automargin is None:
                 axis.automargin = True
+    # A legend under the plot claims its rows too (see legend_below).
+    if _legend_is_below(fig.layout.legend):
+        legend_below(fig)
     return fig
 
 
