@@ -386,8 +386,10 @@ class TestRhythmicityPage:
         )
         assert not at.exception, at.exception
         titles = _chart_titles(at)
-        assert "Period (Autocorrelation) — ctrl" in titles
-        assert "Period (Autocorrelation) — mut" in titles
+        # Panels are titled by group alone; the measure is already on the page.
+        assert "ctrl" in titles
+        assert "mut" in titles
+        assert not any("Period (Autocorrelation)" in (t or "") for t in titles)
 
 
 class TestSleepStatesPage:

@@ -29,13 +29,18 @@ def render(ctx, per_fly, value_col, *, title, y_title, key, y_from_zero, family=
             panels,
             facets.facet_colours(facets.layout_levels(panels)),
             id_col="fly_id",
-            title=title,
+            # Each panel is titled by its group alone: the measure and algorithm
+            # are already picked on the page, and "Rhythm strength (Lomb-Scargle)
+            # — Atx2 · female" does not fit a narrow column.
+            title="",
             y_title=y_title,
             x_title=ctx.facet_spec.compare_by,
             shared_y=ctx.facet_spec.shared_y,
             y_from_zero=y_from_zero,
             stats=results,
         )
+        for _, fig in pairs:
+            fig.update_layout(meta={"base_title": title})  # names the all-panels image
         facet_panels.render_panels(pairs, ctx.facet_spec, ctx.period_ds, key=key, filename=key)
         stats_ui.notice(results)
         return [r for r in results if r is not None]

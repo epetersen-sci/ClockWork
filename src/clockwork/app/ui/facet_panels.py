@@ -191,8 +191,11 @@ def render_panels(panel_figs, spec, ds, *, key, filename, grid=True):
 
     if not grid:
         return
-    title = panel_figs[0][1].layout.title.text or filename
-    base = title.split(" — ")[0]
+    # A page that titles each panel by its group alone (period by condition) keeps
+    # the chart's own name in meta; the rest title panels "name — group".
+    first = panel_figs[0][1].layout
+    meta = first.meta if isinstance(first.meta, dict) else {}
+    base = meta.get("base_title") or (first.title.text or filename).split(" — ")[0]
     export_helpers.save_figures_png_button(
         "Save all panels as one image",
         lambda: [
