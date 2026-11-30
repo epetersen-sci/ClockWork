@@ -1117,6 +1117,8 @@ def _state_palette():
 
 
 CATEGORY_TICKANGLE = -40
+#: Above this many groups a category axis is labelled upright (see category_tickangle).
+CROWDED_CATEGORIES = 10
 
 
 def category_tickangle(labels, angle=CATEGORY_TICKANGLE):
@@ -1141,6 +1143,10 @@ def category_tickangle(labels, angle=CATEGORY_TICKANGLE):
     ]
     if len(labels) <= 1:
         return 0
+    if len(labels) > CROWDED_CATEGORIES:
+        # Diagonal labels need ~1.5 font heights of width each; a dozen of them in
+        # a third-width panel run into each other. Upright they need one.
+        return -90
     return angle if (len(labels) > 6 or max(map(len, lines), default=0) > 8) else 0
 
 
@@ -1154,6 +1160,33 @@ def apply_category_ticks(fig, labels, **kwargs):
     fig.update_xaxes(
         tickangle=category_tickangle(labels), automargin=True, **kwargs
     )
+    return fig
+
+
+def _every_category_label(fig, labels):
+    """Label every group on a category axis, angled to fit (:func:`apply_category_ticks`).
+
+    Left to itself Plotly drops every other category label once they no longer
+    fit, so in a narrow panel half the genotypes went unnamed.
+    """
+    apply_category_ticks(fig, labels, tickmode="linear", tick0=0, dtick=1)
+    return fig
+
+
+def keep_text_apart(fig):
+    """Let every axis claim the margin its tick labels and title need.
+
+    Run on every figure the app draws (``charts.plotly_chart``). An axis title is
+    held inside the figure's margin, so when the margin is too small for its tick
+    labels — rotated group names, a panel's narrower margins — Plotly draws the
+    title over them ("genotype" across the genotype names). ``automargin`` grows
+    the margin instead. Axes that set it themselves keep their setting.
+    """
+    for name in list(fig.layout):
+        if name.startswith(("xaxis", "yaxis")):
+            axis = fig.layout[name]
+            if axis.automargin is None:
+                axis.automargin = True
     return fig
 
 
@@ -5060,6 +5093,10 @@ def _figure_y_extent(fig):
     return float(allv.min()), float(allv.max())
 
 
+#: Total letters (groups × longest) that still fit side by side in a narrow panel.
+LETTERS_SIDE_BY_SIDE = 16
+
+
 def add_group_stats(
     fig, stats, x_of, *, n_slots=None, row=None, col=None, y_base=None, span=None
 ):
@@ -5108,15 +5145,23 @@ def add_group_stats(
     elif stats.marks == "letters":
         slots = n_slots or len(x_of) or 1
         longest = max((len(v) for v in stats.letters.values()), default=1)
-        size = int(np.clip(round(260 / (slots * max(longest, 1))), 9, 16))
         y = hi + 0.06 * span
+        # The figure's width in pixels is not known here (a panel can be a third
+        # of the page), so the letters are laid out to fit any reasonable width:
+        # side by side only while every group's letters are short and few, else
+        # upright, where a group needs one line of height instead of its whole
+        # string of width — "abde bcde abde" read as "abdebcdeabde" side by side.
+        upright = slots * longest > LETTERS_SIDE_BY_SIDE
+        size = 11 if upright else int(np.clip(round(260 / (slots * max(longest, 1))), 10, 16))
         for g in stats.groups:
             if g in x_of and stats.letters.get(g):
                 fig.add_annotation(
                     x=x_of[g], y=y, text=stats.letters[g], showarrow=False,
-                    yanchor="bottom", font=dict(size=size, color="#222222"), **sub,
+                    yanchor="bottom", textangle=-90 if upright else 0,
+                    font=dict(size=size, color="#222222"), name="group_letters", **sub,
                 )
-        top = y + 0.08 * span
+        # Upright letters stand ~one character-width per letter above y.
+        top = y + (0.05 + 0.05 * longest if upright else 0.08) * span
     else:
         y = hi + 0.06 * span
         fig.add_annotation(
@@ -5263,9 +5308,9 @@ def group_violins(
             title=x_title,
             categoryorder="array",
             categoryarray=order,
-            tickangle=-25,
             showgrid=False,
         )
+        _every_category_label(fig, order)
         x_of = {str(g): i for i, g in enumerate(order)}
     else:
         # One trace per level so each can take its own colour. Overlay mode puts a
@@ -5352,6 +5397,7 @@ def group_violins(
                 categoryarray=order,
                 showgrid=False,
             )
+            _every_category_label(fig, order)
         if ref is not None and not ref.empty:
             drawn = pd.concat(
                 [drawn.assign(reference=False), ref.assign(reference=True)], ignore_index=True

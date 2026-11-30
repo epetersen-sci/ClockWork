@@ -25,6 +25,7 @@ import re
 import streamlit as st
 
 from clockwork.app import export_helpers
+from clockwork.core import plotting
 
 #: Twice the on-screen pixel dimensions. The default of 1 produces a figure that
 #: is visibly soft the moment it goes into a slide or a figure panel.
@@ -172,5 +173,6 @@ def plotly_chart(fig, *, filename=None, scale=DEFAULT_SCALE, **kwargs):
     filename. Every other argument goes straight to ``st.plotly_chart``, including
     ``key`` and ``on_select``, and its return value comes back unchanged.
     """
+    plotting.keep_text_apart(fig)
     _record(fig, png_filename(fig, filename))
     return st.plotly_chart(fig, config=png_config(fig, filename, scale=scale), **kwargs)
