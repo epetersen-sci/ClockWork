@@ -216,6 +216,8 @@ def table_names(ds: xr.Dataset, prefix: str = "") -> list[str]:
 # the other.
 
 _DATASET_ATTR = "__dataset"
+#: Where a stored variable's "units" attr is kept (see put_dataset).
+_UNITS_KEPT = "stored_units"
 
 
 def _sub(name, item):
@@ -240,6 +242,12 @@ def put_dataset(ds: xr.Dataset, name: str, sub: xr.Dataset, *, description: str 
         {**{d: _sub(name, d) for d in sub.dims}, **{v: _sub(name, v) for v in sub.variables if v not in sub.dims}}
     )
     renamed.attrs = {}
+    # A variable's "units" is CF metadata that NetCDF readers act on: older xarray
+    # (2025.8) decodes "hours" as a time duration, so a period axis came back as
+    # timedelta64. Kept under a name no reader interprets, restored on read.
+    for var in renamed.variables.values():
+        if "units" in var.attrs:
+            var.attrs[_UNITS_KEPT] = var.attrs.pop("units")
     out = xr.merge([out, renamed], compat="no_conflicts", join="exact", combine_attrs="override")
     out.attrs[name + _DATASET_ATTR] = json.dumps(
         {
@@ -272,6 +280,9 @@ def get_dataset(ds: xr.Dataset, name: str) -> xr.Dataset | None:
         }
     )
     out = out.set_coords([c for c in meta["coords"] if c in out.variables])
+    for var in out.variables.values():
+        if _UNITS_KEPT in var.attrs:
+            var.attrs["units"] = var.attrs.pop(_UNITS_KEPT)
     out.attrs = dict(meta["attrs"])
     return out
 
