@@ -90,7 +90,7 @@ def test_the_tab_greys_out_what_has_not_run(app, sleep_ds, tmp_path):
     assert boxes["HMM"].disabled and boxes["HMM"].value is False
     assert boxes["CWT over time"].disabled  # not run here
     assert any("The HMM has not been run" in c.value for c in at.caption)
-    assert [t.label for t in at.tabs][:3] == ["Save analysis (.nc)", "Settings (.yaml)", "Export data"]
+    assert [t.label for t in at.tabs][:3] == ["Save session (.nc)", "Export data", "Settings (.yaml)"]
 
 
 def test_the_tab_writes_the_ticked_workbooks(app, sleep_ds, tmp_path):

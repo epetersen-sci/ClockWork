@@ -23,12 +23,12 @@ ds = require_dataset()
 # where someone goes when they want to know where their files went.
 experiment.name_control()
 
-# Three kinds of output, three tabs: the analysed dataset, the settings that
-# repeat it, and the data of every analysis as Excel workbooks.
+# Three kinds of output, three tabs: the session's dataset, the data of every
+# analysis as Excel workbooks, and the settings that repeat the run.
 # Lazy tabs: only the open tab runs on a rerun (Export data checks every analysis
 # for what it can write). Keyed so a button's rerun keeps the tab open.
-tab_dataset, tab_settings, tab_export = st.tabs(
-    ["Save analysis (.nc)", "Settings (.yaml)", "Export data"],
+tab_dataset, tab_export, tab_settings = st.tabs(
+    ["Save session (.nc)", "Export data", "Settings (.yaml)"],
     key="export_tab",
     on_change="rerun",
 )
