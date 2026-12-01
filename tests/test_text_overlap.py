@@ -54,7 +54,7 @@ class TestGroupLetters:
 
 class TestCategoryLabels:
     def test_every_group_is_labelled(self):
-        for colours in (None, {g: "#888888" for g in GENOTYPES}):
+        for colours in (None, dict.fromkeys(GENOTYPES, "#888888")):
             axis = _violins(GENOTYPES, ["a"] * 14, colours).layout.xaxis
             assert axis.tickmode == "linear" and axis.dtick == 1
 
