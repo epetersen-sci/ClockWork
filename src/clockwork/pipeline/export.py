@@ -59,12 +59,14 @@ def config_from_dataset(ds: xr.Dataset) -> tuple[ExperimentConfig, list[str]]:
     return config, notes
 
 
-def settings_yaml(ds: xr.Dataset, relative_to=None) -> str:
+def settings_yaml(ds: xr.Dataset, relative_to=None, filename: str = "clockwork_settings.yaml") -> str:
     """The config file for ``ds``, overrides only, with a comment header.
 
     ``relative_to`` is the folder the file will be saved in: input paths are
     written relative to it (paths in a config are relative to the file), or
     absolute when the file's destination is unknown or on another drive.
+    ``filename`` is the name it is saved under, so the header's commands can be
+    copied and run as they stand.
     """
     config, notes = config_from_dataset(ds)
     data = config.overrides()
@@ -76,7 +78,7 @@ def settings_yaml(ds: xr.Dataset, relative_to=None) -> str:
     header = [
         f"ClockWork settings, exported {_dt.date.today().isoformat()} from the analyses "
         "this dataset records.",
-        "Run with:  clockwork run <this file>     Check with:  clockwork validate <this file>",
+        f"Run with:  clockwork run {filename}     Check with:  clockwork validate {filename}",
         "Only settings that differ from the defaults are listed.",
     ]
     for note in notes:

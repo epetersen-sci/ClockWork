@@ -203,13 +203,34 @@ def test_hmm_occupancy_matches_xarray(analysed):
 # --------------------------------------------------------------- the parameters sheet
 
 
-def test_parameters_hold_the_settings_and_the_config(analysed):
+def test_parameters_hold_the_settings_and_nothing_blank(analysed):
     params = _sheets(analysed, "sleep", bin_minutes=60)["Parameters"]
     lookup = {(s, k): v for s, k, v in params.itertuples(index=False)}
     assert lookup[("Export", "ZT bin (minutes)")] == 60
     assert lookup[("Settings: analyses.sleep", "threshold_seconds")] == 300
-    config = params[params["Section"] == "Config file (clockwork run)"]["Value"].tolist()
-    assert any(line.startswith("clockwork_config") for line in config)
+    # An unset setting is explained or left off, never a blank cell.
+    assert lookup[("Settings: groups", "keep")] == "every group (no subset)"
+    assert ("Settings: inputs", "dataset") not in lookup
+    assert not params["Value"].map(lambda v: isinstance(v, str) and not v.strip()).any()
+    # What the sheets themselves show is not repeated, and the config file is
+    # Settings (.yaml)'s job, not this sheet's.
+    assert not {"Non-default epoch included", "Per-minute sheets"} & set(params["Setting"])
+    assert not params["Section"].str.startswith("Config file").any()
+
+
+def test_sheets_are_formatted_for_reading(analysed):
+    buf = io.BytesIO()
+    wb.write_workbook(buf, wb.build_workbook(analysed, "sleep"))
+    book = openpyxl.load_workbook(buf)
+    params = book["Parameters"]
+    assert all(c.font.bold for c in params[1])
+    assert params.freeze_panes == "A2"
+    assert all(params.cell(row=r, column=3).alignment.horizontal == "left" for r in range(2, params.max_row + 1))
+    # Columns are sized to their contents, not left at Excel's default.
+    widths = {k: d.width for k, d in params.column_dimensions.items()}
+    assert widths["C"] > widths["A"] > 8
+    group = book["Sleep ZT group - LD"]
+    assert group.freeze_panes == "A4"  # group / statistic / index-name rows
 
 
 def test_gui_only_settings_are_listed(analysed):
@@ -288,3 +309,19 @@ def test_ultradian_and_sleep_state_scalogram_workbooks(states_ds):
         surfaces[surface_sheets[0]].to_numpy(),
         cwt[f"sleep_cwt_{state}_full_avg_surface"].values,
     )
+
+
+def test_grouped_sheets_set_each_group_apart(analysed):
+    buf = io.BytesIO()
+    wb.write_workbook(buf, wb.build_workbook(analysed, "sleep"))
+    book = openpyxl.load_workbook(buf)
+    groups = sorted({str(g) for g in analysed["group"].values})
+    zt = book["Sleep ZT group - LD"]
+    # One line down the sheet at the start of each group's Mean | SD | N, and a
+    # darker title over it; the leading zt_hours column is not a group.
+    lines = [c.column for c in zt[zt.max_row] if c.border.left.style == "medium"]
+    assert len(lines) == len(groups) and lines[0] == 3
+    assert {zt.cell(row=1, column=c).value for c in lines} == set(groups)
+    assert all(zt.cell(row=1, column=c).fill.start_color.rgb.endswith("B8CCE4") for c in lines)
+    per_fly = book["Sleep ZT per fly - LD"]
+    assert not [c for c in per_fly[2] if c.border.left.style == "medium"]

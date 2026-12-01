@@ -360,7 +360,8 @@ def build_sleep(ds, options):
             sheets.add(_sheet("Sleep per minute", epoch), per_minute(view, "sleep"))
     sheets.note("Sleep totals", "minutes asleep in an average day (All Day), ZT0-12 and ZT12-24")
     sheets.note("Sleep ZT sheets", "fraction of each bin asleep (0-1)")
-    sheets.note("Sleep per minute", "1 asleep, 0 awake, blank not measured")
+    if options.per_minute and options.per_fly:
+        sheets.note("Sleep per minute", "1 asleep, 0 awake, blank not measured")
     return sheets
 
 
@@ -656,7 +657,8 @@ def build_hmm(ds, options):
             )
     sheets.note("Occupancy", "% of the fitted minutes in each state")
     sheets.note("ZT sheets", "fraction of each bin's fitted minutes in the state (0-1)")
-    sheets.note("States per minute", ", ".join(f"{i} = {n}" for i, n in enumerate(names)) + "; blank not fitted")
+    if options.per_minute and options.per_fly:
+        sheets.note("States per minute", ", ".join(f"{i} = {n}" for i, n in enumerate(names)) + "; blank not fitted")
     sheets.note("Epoch", str(ds.attrs.get("hmm_phase", "")), section="HMM")
     return sheets
 
@@ -1033,20 +1035,34 @@ def _decode_attr(value):
     return value
 
 
+#: What an unset setting means, where "not set" says something. Any other unset
+#: setting is left off the sheet rather than shown as a blank.
+_UNSET_MEANS = {
+    ("Settings: groups", "keep"): "every group (no subset)",
+}
+
+
 def parameters_sheet(ds, analysis, options, notes=()):
     """Section | Setting | Value: what ran, with every setting, and this export's
-    choices. Ends with the config file that repeats the run."""
+    choices.
+
+    Only what a reader cannot see from the workbook itself: whether DD or
+    per-minute sheets were written is plain from the sheets, so it is not listed.
+    A setting with no value is left off, unless no value means something
+    (``_UNSET_MEANS``). The config file that repeats the run is Save & export →
+    Settings (.yaml), not part of this sheet.
+    """
     import clockwork
-    from clockwork.pipeline.export import settings_yaml
 
     rows = [
         ("Export", "Analysis", analysis.label),
         ("Export", "Sheets", {"per_fly": "per fly", "group": "group averages", "both": "per fly and group averages"}[options.level]),
         ("Export", "ZT bin (minutes)", int(options.bin_minutes)),
-        ("Export", "Non-default epoch included", bool(options.other_epoch)),
-        ("Export", "Per-minute sheets", bool(options.per_minute)),
-        ("Export", "Custom ZT window (h)", "" if options.custom_window is None else
-         f"{options.custom_window[0]:g}-{options.custom_window[1]:g}"),
+    ]
+    if options.custom_window is not None:
+        lo, hi = options.custom_window
+        rows.append(("Export", "Custom ZT window (h)", f"{lo:g}-{hi:g}"))
+    rows += [
         ("Export", "Exported", _dt.datetime.now().isoformat(timespec="seconds")),
         ("Export", "ClockWork version", clockwork.__version__),
         ("Dataset", "Experiment", ds.attrs.get("experiment_name", "")),
@@ -1055,9 +1071,10 @@ def parameters_sheet(ds, analysis, options, notes=()):
     ]
     rows += [(sec, name, value) for sec, name, value in notes]
     try:
-        resolved, config_notes = _resolved(ds)
+        resolved, _ = _resolved(ds)
     except Exception as exc:  # an unreadable config must not cost the workbook
-        resolved, config_notes = {}, [f"The settings could not be read off the dataset: {exc}"]
+        resolved = {}
+        rows.append(("Note", "Settings", f"could not be read off the dataset: {exc}"))
     for section in analysis.config_sections:
         node = resolved
         for part in section.split("."):
@@ -1067,17 +1084,23 @@ def parameters_sheet(ds, analysis, options, notes=()):
     for prefix in analysis.attr_prefixes:
         for key in sorted(k for k in ds.attrs if str(k).startswith(prefix) and not str(k).endswith(("__table", "__dataset"))):
             _flatten(str(key), _decode_attr(ds.attrs[key]), rows, "Settings (recorded by the page)")
-    for note in config_notes:
-        rows.append(("Note", "", note))
-    try:
-        yaml_text = settings_yaml(ds)
-    except Exception:
-        yaml_text = ""
-    for line in yaml_text.splitlines():
-        rows.append(("Config file (clockwork run)", "", line))
-    frame = pd.DataFrame(rows, columns=["Section", "Setting", "Value"])
-    frame["Value"] = frame["Value"].map(lambda v: "" if v is None else v)
-    return frame
+    # Export and Dataset first, then what the sheets mean, then every setting.
+    def _order(row):
+        section = row[0]
+        if section in ("Export", "Dataset", "Units and conventions"):
+            return ("Export", "Dataset", "Units and conventions").index(section)
+        return 4 if section.startswith("Settings") else 3
+
+    rows = sorted(rows, key=_order)
+    kept = []
+    for section, name, value in rows:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            meaning = _UNSET_MEANS.get((section, name))
+            if meaning is None:
+                continue
+            value = meaning
+        kept.append((section, name, value))
+    return pd.DataFrame(kept, columns=["Section", "Setting", "Value"])
 
 
 # ---------------------------------------------------------------------------
@@ -1124,7 +1147,7 @@ def build_workbook(ds, key, options=None):
             section="Export",
         )
         sheets.note(
-            "Statistics tests", "one value per fly, every group; see docs/stats-inventory.md", section="Export"
+            "Statistics tests", "as on the figures: one value per fly, all groups compared", section="Export"
         )
     names = _sheet_names([n for n, _ in sheets.items] + [PARAMETERS_SHEET])
     out = list(zip(names[:-1], [df for _, df in sheets.items]))
@@ -1132,10 +1155,95 @@ def build_workbook(ds, key, options=None):
     return out
 
 
+#: Rows read to size a column. A per-minute sheet has tens of thousands, all the
+#: same width; reading every cell would cost seconds for nothing.
+_WIDTH_SAMPLE_ROWS = 500
+_MIN_WIDTH, _MAX_WIDTH = 8, 60
+
+
+#: The group-name row of a grouped sheet: darker than the rest of the header,
+#: so each group reads as a title over its Mean | SD | N.
+_GROUP_SHADE = "B8CCE4"
+
+
+def _group_blocks(df, first_col):
+    """``[(first column, last column)]`` (1-based) of each top-level column group of
+    a MultiIndex-column frame written from ``first_col``."""
+    blocks, start = [], None
+    top = list(df.columns.get_level_values(0))
+    sub = [str(v) for v in df.columns.get_level_values(1)]
+    for i, name in enumerate(top):
+        if i == 0 or name != top[i - 1]:
+            if start is not None:
+                blocks.append((start, first_col + i - 1))
+            start = first_col + i
+    if start is not None:
+        blocks.append((start, first_col + len(top) - 1))
+    # Only a group's Mean | SD | N: a lone axis column (zt_hours) is not a group.
+    return [(a, b) for a, b in blocks if any(sub[c - first_col] for c in range(a, b + 1))]
+
+
+def _format_blocks(ws, blocks):
+    """A grouped sheet: the group-name row darker, and a line down the sheet at
+    the start of every group's block, so the groups read apart."""
+    from openpyxl.styles import Border, PatternFill, Side
+
+    darker = PatternFill("solid", start_color=_GROUP_SHADE, end_color=_GROUP_SHADE)
+    for first, last in blocks:
+        for col in range(first, last + 1):
+            ws.cell(row=1, column=col).fill = darker
+    line = Side(style="medium", color="000000")
+    for first, _ in blocks:
+        for row in range(1, ws.max_row + 1):
+            cell = ws.cell(row=row, column=first)
+            cell.border = Border(left=line)
+
+
+def _format_sheet(ws, n_header_rows, *, left_align_from_col=None, blocks=()):
+    """Bold, shaded header rows frozen in place, columns as wide as their contents
+    (within limits), and on a grouped sheet each group's block set apart."""
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    title = Font(bold=True, size=12)
+    shade = PatternFill("solid", start_color="DCE6F1", end_color="DCE6F1")
+    for row in ws.iter_rows(min_row=1, max_row=n_header_rows):
+        for cell in row:
+            cell.font = title
+            cell.fill = shade
+    ws.freeze_panes = ws.cell(row=n_header_rows + 1, column=1)
+
+    widths = {}
+    for row in ws.iter_rows(max_row=min(ws.max_row, _WIDTH_SAMPLE_ROWS)):
+        for cell in row:
+            if cell.value is None:
+                continue
+            value = cell.value
+            text = f"{value:.6g}" if isinstance(value, float) else str(value)
+            longest = max((len(line) for line in text.splitlines()), default=0)
+            widths[cell.column] = max(widths.get(cell.column, 0), longest)
+    for col, width in widths.items():
+        ws.column_dimensions[get_column_letter(col)].width = min(max(width + 2, _MIN_WIDTH), _MAX_WIDTH)
+
+    if blocks:
+        _format_blocks(ws, blocks)
+
+    if left_align_from_col is not None:
+        left = Alignment(horizontal="left")
+        for row in ws.iter_rows(min_row=n_header_rows + 1, min_col=left_align_from_col):
+            for cell in row:
+                cell.alignment = left
+
+
 def write_workbook(target, sheets):
     """Write ``(sheet name, DataFrame)`` pairs to ``target``, a path or a binary
     buffer. An index is written only when it carries something (a ZT bin, a
-    period axis, a MultiIndex); a plain row number is noise in a spreadsheet."""
+    period axis, a MultiIndex); a plain row number is noise in a spreadsheet.
+
+    Every sheet gets bold, shaded header rows frozen in place and columns sized
+    to their contents; the Parameters sheet's values are left-aligned, so a
+    number reads like the text around it.
+    """
     with pd.ExcelWriter(target, engine="openpyxl") as xl:
         for name, df in sheets:
             keep_index = (
@@ -1143,7 +1251,18 @@ def write_workbook(target, sheets):
                 or isinstance(df.index, pd.MultiIndex)
                 or df.index.name is not None
             )
-            df.to_excel(xl, sheet_name=str(name)[:_MAX_SHEET], index=keep_index)
+            sheet = str(name)[:_MAX_SHEET]
+            df.to_excel(xl, sheet_name=sheet, index=keep_index)
+            # A MultiIndex header is one row per level, plus pandas' row for the
+            # index name when the index is written.
+            n_header = df.columns.nlevels + (1 if keep_index and df.columns.nlevels > 1 else 0)
+            grouped_sheet = df.columns.nlevels > 1
+            _format_sheet(
+                xl.sheets[sheet],
+                n_header,
+                left_align_from_col=3 if sheet == PARAMETERS_SHEET else None,
+                blocks=_group_blocks(df, df.index.nlevels + 1 if keep_index else 1) if grouped_sheet else (),
+            )
 
 
 def workbook_filename(ds, key):

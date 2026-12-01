@@ -161,7 +161,7 @@ if tab_settings.open:
         _settings_dir = dam_utilities.resolve_export_dir(ds, st.session_state.get("working_dir"))
         _settings_name = f"clockwork_settings{dam_utilities.experiment_suffix(ds)}.yaml"
         try:
-            _settings_text = settings_yaml(ds, relative_to=_settings_dir)
+            _settings_text = settings_yaml(ds, relative_to=_settings_dir, filename=_settings_name)
         except Exception as e:
             st.error(f"These settings could not be read off the dataset: {e}")
             _settings_text = None
@@ -181,7 +181,7 @@ if tab_settings.open:
                 # A download lands somewhere unknown, so its paths are absolute.
                 st.download_button(
                     "Download",
-                    settings_yaml(ds),
+                    settings_yaml(ds, filename=_settings_name),
                     _settings_name,
                     "text/yaml",
                     key="dl_settings_yaml",
