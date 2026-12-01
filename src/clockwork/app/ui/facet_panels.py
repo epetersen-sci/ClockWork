@@ -172,14 +172,17 @@ def render_panels(panel_figs, spec, ds, *, key, filename, grid=True):
     ncols = max(1, min(spec.ncols, len(panel_figs)))
     for start in range(0, len(panel_figs), ncols):
         row = panel_figs[start : start + ncols]
+        if start:
+            # A clear gap between rows, so one row's legend and the next row's
+            # titles never read as one block.
+            st.space("medium")
         cols = st.columns(ncols)
         for col, (panel, fig) in zip(cols, row):
             if ncols > 1:
-                # A side legend eats half a narrow column; under the plot it doesn't.
-                fig.update_layout(
-                    legend=dict(orientation="h", yanchor="top", y=-0.22, x=0),
-                    margin=dict(l=50, r=10, t=50, b=40),
-                )
+                # A side legend eats half a narrow column; under the plot it
+                # doesn't. legend_below gives its rows room under the axis title.
+                fig.update_layout(margin=dict(l=50, r=10, t=50))
+                plotting.legend_below(fig)
             with col:
                 charts.plotly_chart(
                     fig,
@@ -191,8 +194,11 @@ def render_panels(panel_figs, spec, ds, *, key, filename, grid=True):
 
     if not grid:
         return
-    title = panel_figs[0][1].layout.title.text or filename
-    base = title.split(" — ")[0]
+    # Panels are titled by group alone; the chart's own name is kept in meta.
+    # (A figure without it falls back to the part of its title before " — ".)
+    first = panel_figs[0][1].layout
+    meta = first.meta if isinstance(first.meta, dict) else {}
+    base = meta.get("base_title") or (first.title.text or filename).split(" — ")[0]
     export_helpers.save_figures_png_button(
         "Save all panels as one image",
         lambda: [

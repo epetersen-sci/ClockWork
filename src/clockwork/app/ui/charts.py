@@ -25,6 +25,7 @@ import re
 import streamlit as st
 
 from clockwork.app import export_helpers
+from clockwork.core import plotting
 
 #: Twice the on-screen pixel dimensions. The default of 1 produces a figure that
 #: is visibly soft the moment it goes into a slide or a figure panel.
@@ -164,6 +165,29 @@ def save_figures_button(ds=None, *, key="save_page_figures", subfolder=None):
     )
 
 
+#: Session key of the sidebar's "Show statistics on graphs" switch.
+SHOW_STATS_KEY = "show_figure_stats"
+
+
+def show_stats():
+    """Whether figures keep their statistics marks (on unless switched off)."""
+    return bool(st.session_state.get(SHOW_STATS_KEY, True))
+
+
+def stats_toggle():
+    """The sidebar switch, on every page: a busy figure of many groups can be
+    read without its brackets and letters. Only the marks go — the tests still
+    run, and the line under each figure and the workbooks still report them."""
+    st.sidebar.toggle(
+        "Show statistics on graphs",
+        value=True,
+        key=SHOW_STATS_KEY,
+        help="Brackets, stars, letters and p-values drawn on the figures. Off hides "
+        "them; the result is still written under each figure and in its saved "
+        "workbook. Saved images match what is shown.",
+    )
+
+
 def plotly_chart(fig, *, filename=None, scale=DEFAULT_SCALE, **kwargs):
     """``st.plotly_chart`` with the camera button configured.
 
@@ -172,5 +196,8 @@ def plotly_chart(fig, *, filename=None, scale=DEFAULT_SCALE, **kwargs):
     filename. Every other argument goes straight to ``st.plotly_chart``, including
     ``key`` and ``on_select``, and its return value comes back unchanged.
     """
+    if not show_stats():
+        plotting.without_stats(fig)
+    plotting.keep_text_apart(fig)
     _record(fig, png_filename(fig, filename))
     return st.plotly_chart(fig, config=png_config(fig, filename, scale=scale), **kwargs)

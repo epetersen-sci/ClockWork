@@ -1117,6 +1117,8 @@ def _state_palette():
 
 
 CATEGORY_TICKANGLE = -40
+#: Above this many groups a category axis is labelled upright (see category_tickangle).
+CROWDED_CATEGORIES = 10
 
 
 def category_tickangle(labels, angle=CATEGORY_TICKANGLE):
@@ -1141,6 +1143,10 @@ def category_tickangle(labels, angle=CATEGORY_TICKANGLE):
     ]
     if len(labels) <= 1:
         return 0
+    if len(labels) > CROWDED_CATEGORIES:
+        # Diagonal labels need ~1.5 font heights of width each; a dozen of them in
+        # a third-width panel run into each other. Upright they need one.
+        return -90
     return angle if (len(labels) > 6 or max(map(len, lines), default=0) > 8) else 0
 
 
@@ -1154,6 +1160,124 @@ def apply_category_ticks(fig, labels, **kwargs):
     fig.update_xaxes(
         tickangle=category_tickangle(labels), automargin=True, **kwargs
     )
+    return fig
+
+
+def _every_category_label(fig, labels):
+    """Label every group on a category axis, angled to fit (:func:`apply_category_ticks`).
+
+    Left to itself Plotly drops every other category label once they no longer
+    fit, so in a narrow panel half the genotypes went unnamed.
+    """
+    apply_category_ticks(fig, labels, tickmode="linear", tick0=0, dtick=1)
+    return fig
+
+
+#: ``name`` of every statistics mark (bracket, star, letter, p-value and the
+#: invisible marker that keeps them in range), so :func:`without_stats` can find them.
+STATS_MARK = "group_stats"
+_STATS_MARKS = {STATS_MARK, "group_letters"}
+
+
+def without_stats(fig):
+    """Remove the statistics marks from ``fig`` (in place) — the app's "Show
+    statistics on graphs" switch. The tests still run; the notice under the
+    figure and the workbook's Stats sheet are unaffected."""
+    fig.layout.annotations = [a for a in fig.layout.annotations if a.name not in _STATS_MARKS]
+    fig.layout.shapes = [sh for sh in fig.layout.shapes if sh.name not in _STATS_MARKS]
+    fig.data = [t for t in fig.data if t.name not in _STATS_MARKS]
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    if "title_without_stats" in meta:
+        fig.update_layout(title_text=meta["title_without_stats"])
+    return fig
+
+
+LEGEND_ROW_PX = 21  # one row of legend entries at the default 12 px font
+_AXIS_BELOW_PX = 58  # x tick labels plus the axis title, unrotated
+_DEFAULT_HEIGHT = 450  # Plotly's own, when a figure sets none
+
+
+def _legend_entries(fig):
+    """The names the legend will list, one per legend group."""
+    if fig.layout.showlegend is False:
+        return []
+    seen, names = set(), []
+    for t in fig.data:
+        if t.showlegend is False or not t.name or t.name in _STATS_MARKS:
+            continue
+        key = t.legendgroup or t.name
+        if key not in seen:
+            seen.add(key)
+            names.append(str(t.name))
+    return names
+
+
+def _legend_is_below(legend):
+    if legend.orientation != "h":
+        return False
+    if legend.yref == "container":
+        return legend.y is not None and legend.y <= 0.1
+    return legend.y is not None and legend.y < 0
+
+
+def _rotated_label_px(axis):
+    """Extra height rotated tick labels take below the plot."""
+    angle = abs(axis.tickangle or 0)
+    if not angle:
+        return 0
+    labels = list(axis.ticktext or axis.categoryarray or [])
+    longest = max((len(str(lbl)) for lbl in labels), default=0)
+    return int(longest * 6.5 * np.sin(np.radians(angle)))
+
+
+def legend_below(fig):
+    """Put the legend under the x-axis title with room for every row of it.
+
+    A horizontal legend under the plot was given a fixed margin (or a fixed
+    fraction of the height) that fits four entries. Fourteen genotypes made
+    seven rows, which ran up over the axis title and down into the next row of
+    panels. Here the entries go two to a row (one when names are long), the
+    rows are counted, and the bottom margin and the figure's height both grow
+    by what they need, so the plot keeps its size.
+    """
+    names = _legend_entries(fig)
+    if not names:
+        return fig
+    per_row = 2 if max(map(len, names)) <= 18 else 1
+    rows = -(-len(names) // per_row)
+    legend_px = rows * LEGEND_ROW_PX + 8
+    axis_px = _AXIS_BELOW_PX + _rotated_label_px(fig.layout.xaxis)
+    bottom = axis_px + legend_px
+    old_bottom = fig.layout.margin.b if fig.layout.margin.b is not None else 80
+    fig.update_layout(
+        legend=dict(
+            orientation="h", x=0, xanchor="left",
+            yref="container", y=0, yanchor="bottom",
+            entrywidth=0.98 / per_row, entrywidthmode="fraction",
+        ),
+        margin=dict(b=bottom),
+        height=(fig.layout.height or _DEFAULT_HEIGHT) + max(0, bottom - old_bottom),
+    )
+    return fig
+
+
+def keep_text_apart(fig):
+    """Let every axis claim the margin its tick labels and title need.
+
+    Run on every figure the app draws (``charts.plotly_chart``). An axis title is
+    held inside the figure's margin, so when the margin is too small for its tick
+    labels — rotated group names, a panel's narrower margins — Plotly draws the
+    title over them ("genotype" across the genotype names). ``automargin`` grows
+    the margin instead. Axes that set it themselves keep their setting.
+    """
+    for name in list(fig.layout):
+        if name.startswith(("xaxis", "yaxis")):
+            axis = fig.layout[name]
+            if axis.automargin is None:
+                axis.automargin = True
+    # A legend under the plot claims its rows too (see legend_below).
+    if _legend_is_below(fig.layout.legend):
+        legend_below(fig)
     return fig
 
 
@@ -1860,6 +1984,7 @@ def rebound_bar_plot(rebound_df, title="Sleep Rebound per State", stats=None):
                         text=gs.pair_label(result.pvalue),
                         showarrow=False,
                         font=dict(size=11),
+                        name=STATS_MARK,
                     )
                 )
 
@@ -3053,6 +3178,7 @@ def polar_gating_plot(
     domain_x = (0.0, 1.0)
     domain_y = (0.14, 1.0)
     layout["domain"] = dict(x=list(domain_x), y=list(domain_y))
+    plain_title = title  # without the Rayleigh line, for without_stats
     if rayleigh:
         from clockwork.core import group_stats as gs
 
@@ -3065,6 +3191,7 @@ def polar_gating_plot(
             title = f"{title}<br><sup>{gs.RAYLEIGH}: {' · '.join(parts)}</sup>"
     fig.update_layout(
         title=title,
+        meta={"title_without_stats": plain_title},
         polar=layout,
         showlegend=True,
         legend=BOTTOM_LEGEND,
@@ -3507,6 +3634,7 @@ def _add_significance_brackets(
             y0=current_y,
             y1=current_y,
             line=dict(color="black", width=1),
+            name=STATS_MARK,
         )
         # Tick down on each end
         for xt in (x_left, x_right):
@@ -3519,6 +3647,7 @@ def _add_significance_brackets(
                 y0=current_y,
                 y1=current_y - y_step * 0.3,
                 line=dict(color="black", width=1),
+                name=STATS_MARK,
             )
         fig.add_annotation(
             xref=xref,
@@ -3528,6 +3657,7 @@ def _add_significance_brackets(
             text=pr["stars"],
             showarrow=False,
             font=dict(size=14, color="black"),
+            name=STATS_MARK,
         )
         current_y += y_step
     return current_y
@@ -4797,11 +4927,13 @@ def phase_response_curve(
                 y=float(tops[i]) + 0.03 * span,
                 text=gs.pair_label(r.pvalue), showarrow=False, yanchor="bottom",
                 font=dict(size=12, color=colour_of.get(str(key[0]) if key else "", "#222222")),
+                name=STATS_MARK,
             )
         fig.add_trace(
             go.Scatter(
                 x=[zts[0]], y=[float(np.nanmax(tops)) + 0.12 * span], mode="markers",
                 marker=dict(opacity=0, size=1), hoverinfo="skip", showlegend=False,
+                name=STATS_MARK,
             )
         )
     # Zero is where an unpulsed fly sits by construction, so it is the line the
@@ -5006,14 +5138,14 @@ def phase_response_violins(
             if col in order:
                 fig.add_annotation(
                     x=col, y=hi + 0.05 * span, text="<br>".join(texts), showarrow=False,
-                    yanchor="bottom", font=dict(size=11, color="#222222"),
+                    yanchor="bottom", font=dict(size=11, color="#222222"), name=STATS_MARK,
                 )
         if labels:
             fig.add_trace(
                 go.Scatter(
                     x=[order[0]], y=[hi + (0.12 + 0.07 * max(map(len, labels.values()))) * span],
                     mode="markers", marker=dict(opacity=0, size=1), hoverinfo="skip",
-                    showlegend=False,
+                    showlegend=False, name=STATS_MARK,
                 )
             )
     return fig, drawn
@@ -5060,6 +5192,10 @@ def _figure_y_extent(fig):
     return float(allv.min()), float(allv.max())
 
 
+#: Total letters (groups × longest) that still fit side by side in a narrow panel.
+LETTERS_SIDE_BY_SIDE = 16
+
+
 def add_group_stats(
     fig, stats, x_of, *, n_slots=None, row=None, col=None, y_base=None, span=None
 ):
@@ -5099,30 +5235,40 @@ def add_group_stats(
             xa, xb = sorted((x_of[a], x_of[b]))
             y = hi + span * (0.08 + 0.16 * level)
             for x0, y0, x1, y1 in ((xa, y - tick, xa, y), (xa, y, xb, y), (xb, y, xb, y - tick)):
-                fig.add_shape(type="line", x0=x0, y0=y0, x1=x1, y1=y1, line=line, **sub)
+                fig.add_shape(
+                    type="line", x0=x0, y0=y0, x1=x1, y1=y1, line=line, name=STATS_MARK, **sub
+                )
             fig.add_annotation(
                 x=(xa + xb) / 2, y=y, text=gs.pair_label(p), showarrow=False,
-                yanchor="bottom", font=dict(size=12, color="#222222"), **sub,
+                yanchor="bottom", font=dict(size=12, color="#222222"), name=STATS_MARK, **sub,
             )
             top = y + 0.1 * span
     elif stats.marks == "letters":
         slots = n_slots or len(x_of) or 1
         longest = max((len(v) for v in stats.letters.values()), default=1)
-        size = int(np.clip(round(260 / (slots * max(longest, 1))), 9, 16))
         y = hi + 0.06 * span
+        # The figure's width in pixels is not known here (a panel can be a third
+        # of the page), so the letters are laid out to fit any reasonable width:
+        # side by side only while every group's letters are short and few, else
+        # upright, where a group needs one line of height instead of its whole
+        # string of width — "abde bcde abde" read as "abdebcdeabde" side by side.
+        upright = slots * longest > LETTERS_SIDE_BY_SIDE
+        size = 11 if upright else int(np.clip(round(260 / (slots * max(longest, 1))), 10, 16))
         for g in stats.groups:
             if g in x_of and stats.letters.get(g):
                 fig.add_annotation(
                     x=x_of[g], y=y, text=stats.letters[g], showarrow=False,
-                    yanchor="bottom", font=dict(size=size, color="#222222"), **sub,
+                    yanchor="bottom", textangle=-90 if upright else 0,
+                    font=dict(size=size, color="#222222"), name="group_letters", **sub,
                 )
-        top = y + 0.08 * span
+        # Upright letters stand ~one character-width per letter above y.
+        top = y + (0.05 + 0.05 * longest if upright else 0.08) * span
     else:
         y = hi + 0.06 * span
         fig.add_annotation(
             x=float(np.mean(list(x_of.values()))) if x_of else 0, y=y,
             text=stats.omnibus_label, showarrow=False, yanchor="bottom",
-            font=dict(size=12, color="#222222"), **sub,
+            font=dict(size=12, color="#222222"), name=STATS_MARK, **sub,
         )
         top = y + 0.08 * span
 
@@ -5139,7 +5285,7 @@ def add_group_stats(
         fig.add_trace(
             go.Scatter(
                 x=[anchor], y=[top], mode="markers", marker=dict(opacity=0, size=1),
-                hoverinfo="skip", showlegend=False,
+                hoverinfo="skip", showlegend=False, name=STATS_MARK,
             ),
             **sub,
         )
@@ -5263,9 +5409,9 @@ def group_violins(
             title=x_title,
             categoryorder="array",
             categoryarray=order,
-            tickangle=-25,
             showgrid=False,
         )
+        _every_category_label(fig, order)
         x_of = {str(g): i for i, g in enumerate(order)}
     else:
         # One trace per level so each can take its own colour. Overlay mode puts a
@@ -5352,6 +5498,7 @@ def group_violins(
                 categoryarray=order,
                 showgrid=False,
             )
+            _every_category_label(fig, order)
         if ref is not None and not ref.empty:
             drawn = pd.concat(
                 [drawn.assign(reference=False), ref.assign(reference=True)], ignore_index=True
@@ -5382,7 +5529,19 @@ def group_violins(
 
 
 def _panel_title(title, panel):
-    return f"{title} — {panel.title}" if title and panel.title else (panel.title or title)
+    """A facet panel is titled by its group alone ("male · 25C"): the page and
+    its controls already say what the chart is, and "Daily Sleep Pattern — male ·
+    25C" does not fit a third of the page. The chart's own name is kept on the
+    figure (:func:`_keep_base_title`) for the all-panels image, and saved files
+    are named by the chart and the panel."""
+    return panel.title or title
+
+
+def _keep_base_title(fig, title):
+    """Store the chart's own title on ``fig`` as ``layout.meta['base_title']``."""
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    fig.update_layout(meta={**meta, "base_title": title})
+    return fig
 
 
 def _trace_y_values(trace):
@@ -5465,7 +5624,7 @@ def faceted_profiles(
             reference_label=p.reference_label,
             show_n=True,
         )
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out])
     return out
@@ -5527,7 +5686,7 @@ def faceted_violins(
         )
         if not y_from_zero:
             fig.update_yaxes(rangemode="normal")
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out], include_zero=y_from_zero)
     return out
@@ -5577,7 +5736,7 @@ def faceted_spectra(ids, mat, x_axis, panels, colours, *, title="", shared_y=Tru
             show_legend_title=False,
             **plot_kw,
         )
-        out.append((p, fig))
+        out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out])
     return out
