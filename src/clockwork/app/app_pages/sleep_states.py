@@ -44,7 +44,6 @@ because nobody wants them computed unseen.
 """
 
 import numpy as np
-import pandas as pd
 import streamlit as st
 
 from clockwork import pipeline
@@ -398,21 +397,19 @@ if _has_state_masks and st.checkbox(
                 charts.plotly_chart(_fig, width="stretch")
         stats_ui.notice(_ss_stats)
 
-        _ss_group = plotting.sleep_state_totals_bars(phase_ds, as_percent=_ss_pct)[1]
-        ex.save_excel_button(
-            "Save sleep-state totals (.xlsx)",
-            [
-                ("summary", _ss_group),
-                # Mean row per genotype on the exported copy only — the violins
-                # above read _ss_per_fly itself.
-                ("per_fly", ex.with_group_means(_ss_per_fly)),
-                stats_ui.sheet(_ss_stats),
-            ],
+        # The whole Sleep states workbook (totals, waveforms, initiation, gating,
+        # with the tests), both epochs: the same builder as Save & export → Export
+        # data, for the flies selected here.
+        ex.save_workbook_button(
+            "Save Sleep states workbook (.xlsx)",
             ds,
-            "sleep_state_totals",
+            "sleep_states",
             key="dl_sleep_states",
-            help="The group mean ± SEM per state, the per-fly values behind it, and "
-            "the statistics shown on the figures.",
+            bin_minutes=bin_size_min,
+            other_epoch=True,
+            help="State totals, normalised waveforms, bout initiation and circadian "
+            "gating, per fly and per group, LD and DD, with the statistics and a "
+            "Parameters sheet. The same workbook as Save & export → Export data.",
         )
 
 st.divider()
@@ -516,20 +513,7 @@ if tab_wave.open:
                 "result across independent experiments.",
                 icon=":material/info:",
             )
-            # Every panel shown, tagged by epoch, so the export matches the figure
-            # rather than only its left half.
-            waveforms = pd.concat(
-                [frame.assign(epoch=name) for name, frame in panels], ignore_index=True
-            )
-            st.download_button(
-                "Download normalised waveforms (.xlsx)",
-                ex.excel_bytes([("waveforms", waveforms)]),
-                file_name="sleep_state_waveforms_"
-                + "_".join(name for name, _ in panels)
-                + ".xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("These waveforms are saved with the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # Fig 2 — profiles (left column) and initiation probability (right column)
@@ -596,13 +580,7 @@ if tab_init.open:
         )
 
         if init_stats is not None:
-            st.download_button(
-                "Download per-fly initiation probabilities (.xlsx)",
-                ex.excel_bytes([("initiation", init)]),
-                file_name=f"sleep_state_initiation_{phase_used}.xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("Saved with the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # Fig 3 — rose plots and circadian gating
@@ -687,13 +665,7 @@ if tab_rose.open:
                     "(fly, state) profiles judged bimodal."
                 )
             st.dataframe(gates, width="stretch", hide_index=True)
-            st.download_button(
-                "Download per-fly circular statistics (.xlsx)",
-                ex.excel_bytes([("circular", circular), stats_ui.sheet(list(_rayleigh.values()))]),
-                file_name=f"sleep_state_circular_{phase_used}.xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("Saved, with the Rayleigh tests, in the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # The CWT, shared by the Scalograms and Ultradian tabs. Expensive, so it runs
@@ -1122,27 +1094,13 @@ if tab_ultra.open:
                             "significant at a false-alarm probability below 0.05."
                         )
                         st.dataframe(rows, width="stretch", hide_index=True)
-                        ls_per_fly = pd.DataFrame(
-                            {
-                                "id": ls["id"].values,
-                                **{
-                                    f"{quantity}_{state}": ls[
-                                        f"ultra_ls_{quantity}_{state}"
-                                    ].values
-                                    for state in states_present
-                                    for quantity in ("period", "power", "fap")
-                                    if f"ultra_ls_{quantity}_{state}" in ls.data_vars
-                                },
-                            }
-                        )
-                        st.download_button(
-                            "Download per-fly Lomb-Scargle results (.xlsx)",
-                            ex.excel_bytes([("lomb_scargle", ls_per_fly)]),
-                            file_name=(
-                                f"ultradian_ls_{req_group}_{phase_used}.xlsx"
-                            ),
-                            mime=ex.XLSX_MIME,
-                            icon=":material/download:",
+                        # Every group and epoch run so far, both tests: the same
+                        # workbook as Save & export → Export data.
+                        ex.save_workbook_button(
+                            "Save Ultradian rhythms workbook (.xlsx)",
+                            st.session_state.dataset,
+                            "ultradian",
+                            key="dl_ultradian",
                         )
                     else:
                         st.info("No Lomb-Scargle result could be computed.")

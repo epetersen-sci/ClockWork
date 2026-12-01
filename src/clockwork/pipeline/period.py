@@ -523,7 +523,10 @@ def merge_period_outputs(master: xr.Dataset, result: xr.Dataset) -> xr.Dataset:
             {c: ("id", result[c].reindex(id=ids).values) for c in scalar_coords}
         )
     for k, v in result.attrs.items():
-        if k.startswith(prefixes):
+        # Never a stored table's or dataset's record: the result was computed on a
+        # copy of the master and carries the master's own records with it, so
+        # copying one back would re-point at results the drop above removed.
+        if k.startswith(prefixes) and not k.endswith(("__table", "__dataset")):
             master.attrs[k] = v
     return master.reindex(id=order)
 

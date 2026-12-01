@@ -2417,3 +2417,24 @@ def zt_bin_to_hours(zt_bin_minute, bin_size_minutes):
     or pandas Series/Index and returns the same shape, in hours.
     """
     return (zt_bin_minute + ZT_LABEL_OFFSET_FRACTION * bin_size_minutes) / 60.0
+
+
+def dd_record_days(ds):
+    """Per-fly valid-data span in days (robust, aligned to id). Used to report which
+    flies the floor excludes; the kernel enforces the floor on the longest analysable
+    block (equal to this span for a gap-free record)."""
+    # Every fly at once: its first and last non-NaN minute bound the span. (A
+    # per-fly .sel().dropna() did the same one fly at a time, on every rerun.)
+    t = ds["time"].values
+    if len(t) == 0:
+        return {str(fid): 0.0 for fid in ds["id"].values}
+    valid = ~np.isnan(ds["activity"].transpose("time", "id").values)
+    n_valid = valid.sum(axis=0)
+    first = valid.argmax(axis=0)
+    last = len(t) - 1 - valid[::-1].argmax(axis=0)
+    if np.issubdtype(t.dtype, np.datetime64):
+        spans = (t[last] - t[first]) / np.timedelta64(1, "D")
+    else:
+        spans = (t[last].astype(float) - t[first].astype(float)) / 1440.0
+    spans = np.where(n_valid >= 2, spans, 0.0)
+    return {str(fid): float(span) for fid, span in zip(ds["id"].values, spans)}

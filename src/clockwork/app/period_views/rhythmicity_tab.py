@@ -41,7 +41,7 @@ def render(ctx):
         persist_state="session",
     ) or strengths[0][0]
     _, label, col, y_title = next(s for s in strengths if s[0] == algo)
-    strength_stats = by_condition.render(
+    by_condition.render(
         ctx,
         per_fly,
         col,
@@ -74,11 +74,13 @@ def render(ctx):
         fraction_table = group_stats.stats_table(fraction_stats)
         if not fraction_table.empty:
             st.dataframe(fraction_table, width="stretch", hide_index=True)
-        ex.save_excel_button(
-            "Save group summary to working folder",
-            [("group_summary", summary), stats_ui.sheet(fraction_stats)],
-            period_ds,
-            "rhythmicity_group_summary",
+        # The Rhythmicity workbook — the same builder as Save & export → Export
+        # data: per method, each fly's strength, period, call and record length,
+        # the % rhythmic per group, and the tests shown here.
+        ex.save_workbook_button(
+            "Save Rhythmicity workbook (.xlsx)",
+            ex.only_groups(period_ds, ctx.selected_groups),
+            "rhythmicity",
             key="dl_rhyth_group_summary",
         )
         with st.expander("Per-fly classification table"):
@@ -91,13 +93,7 @@ def render(ctx):
                 bool(days.get(str(f), 0.0) < ctx.min_days_floor) for f in table["fly_id"]
             ]
             st.dataframe(table, width="stretch", height=300)
-            ex.save_excel_button(
-                "Save per-fly classification to working folder",
-                [("per_fly", table), stats_ui.sheet(strength_stats)],
-                period_ds,
-                "rhythmicity_per_fly",
-                key="dl_rhyth_per_fly",
-            )
+            st.caption("Saved, one sheet per method, in the Rhythmicity workbook above.")
 
     # --- Sensitivity --------------------------------------------------------
     with st.expander("Threshold sensitivity analysis"):

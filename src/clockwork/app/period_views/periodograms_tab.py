@@ -210,15 +210,19 @@ def render(ctx):
             # theme=None: the figure's own styling (black text, transparent bg)
             # drives both the on-screen chart and its PNG export.
             charts.plotly_chart(fig, width="stretch", theme=None)
-            if spec_df is not None and not spec_df.empty:
-                ex.save_excel_button(
-                    f"Save {title} group-average to working folder",
-                    [("group_average", spec_df)],
-                    ds,
-                    f"periodogram_{key}_group_average",
-                    key=f"dl_pg_{key}",
-                )
         st.divider()
 
     if not any_run:
         st.warning("No period method has been run yet — run one on the **Analysis** tab.")
+    else:
+        # Every method's curves, per fly and as the group averages drawn above —
+        # the same workbook as Save & export → Export data, for these groups.
+        ex.save_workbook_button(
+            "Save Periodograms workbook (.xlsx)",
+            ex.only_groups(ds, selected_groups),
+            "spectra",
+            key="dl_pg_all",
+            help="Each fly's stored spectrum and autocorrelation curve, and the group "
+            "averages shown here (power curves normalised to each fly's peak), with a "
+            "Parameters sheet.",
+        )

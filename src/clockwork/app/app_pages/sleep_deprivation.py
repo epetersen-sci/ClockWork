@@ -733,98 +733,17 @@ if tab_bars.open:
 # ================================================================
 if tab_export.open:
     with tab_export:
-        st.markdown("#### Download Analysis Data")
-
-        # Baseline profile
-        st.download_button(
-            "Download Baseline ZT Profile",
-            ex.excel_bytes([("baseline_profile", baseline_prof)]),
-            "sd_baseline_profile.xlsx",
-            ex.XLSX_MIME,
-            key="dl_bl",
+        st.markdown("#### Save the analysis data")
+        # One workbook — the same builder as Save & export → Export data: the
+        # baseline, recovery and difference profiles per fly and per group, the
+        # phase totals, the rebound, the cumulative difference at ZT24, the tests
+        # on this page's figures, and a Parameters sheet with the SD window.
+        ex.save_workbook_button(
+            "Save Sleep deprivation workbook (.xlsx)",
+            ds,
+            "sleep_deprivation",
+            key="dl_sd",
+            help="Every table behind these figures, per fly and per group, with the "
+            "statistics and a Parameters sheet. The same workbook as Save & export → "
+            "Export data.",
         )
-
-        # Recovery profiles
-        for rec_num, rec_df in recovery_profs.items():
-            st.download_button(
-                f"Download Recovery Day {rec_num} ZT Profile",
-                ex.excel_bytes([(f"recovery_day{rec_num}_profile", rec_df)]),
-                f"sd_recovery_day{rec_num}_profile.xlsx",
-                ex.XLSX_MIME,
-                key=f"dl_rec_{rec_num}",
-            )
-
-        # Difference profiles
-        for rec_num, diff_df in diff_profs.items():
-            st.download_button(
-                f"Download Difference Day {rec_num}",
-                ex.excel_bytes([(f"difference_day{rec_num}", diff_df)]),
-                f"sd_difference_day{rec_num}.xlsx",
-                ex.XLSX_MIME,
-                key=f"dl_diff_{rec_num}",
-            )
-
-        # Cumulative difference
-        for rec_num, cum_df in cum_diffs.items():
-            _end = (
-                cumulative_end[cumulative_end["recovery_day"] == rec_num]
-                if not cumulative_end.empty
-                else cumulative_end
-            )
-            _cum_day_stats = [
-                _between(
-                    _end, "cumulative_diff_min", gs, t,
-                    f"Recovery Day {rec_num} — cumulative difference at ZT24 (min)",
-                )
-                for t, gs, *_ in _sets()
-            ]
-            st.download_button(
-                f"Download Cumulative Diff Day {rec_num}",
-                ex.excel_bytes(
-                    [
-                        (f"cumulative_diff_day{rec_num}", cum_df),
-                        ("per_fly_end_of_day", _end),
-                        stats_ui.sheet(_cum_day_stats),
-                    ]
-                ),
-                f"sd_cumulative_diff_day{rec_num}.xlsx",
-                ex.XLSX_MIME,
-                key=f"dl_cum_{rec_num}",
-            )
-
-        # Phase totals
-        if not phase_totals.empty:
-            _tot_all = [_totals_stats(t, gs) for t, gs, *_ in _sets()]
-            st.download_button(
-                "Download Phase Totals",
-                ex.excel_bytes(
-                    [
-                        ("phase_totals", phase_totals),
-                        ("per_fly", totals_per_fly),
-                        stats_ui.sheet(
-                            [r for between, paired in _tot_all for r in [*between.values(), *paired]]
-                        ),
-                    ]
-                ),
-                "sd_phase_totals.xlsx",
-                ex.XLSX_MIME,
-                key="dl_phase",
-            )
-
-        # Rebound %
-        if not rebound_pct.empty:
-            st.download_button(
-                "Download Rebound %",
-                ex.excel_bytes(
-                    [
-                        ("rebound_pct", rebound_pct),
-                        ("per_fly", rebound_per_fly),
-                        stats_ui.sheet(
-                            [r for t, gs, *_ in _sets() for r in _rebound_stats(t, gs).values()]
-                        ),
-                    ]
-                ),
-                "sd_rebound_pct.xlsx",
-                ex.XLSX_MIME,
-                key="dl_reb",
-            )

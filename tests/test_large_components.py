@@ -146,9 +146,13 @@ def test_a_new_cwt_run_drops_the_old_scalograms(unsplit_ds):
     from clockwork.pipeline.period import merge_period_outputs
 
     stored = scalograms.add_group_average_scalograms(unsplit_ds, _averages(unsplit_ds))
+    # A run's result is computed on a copy of the master, so it carries the
+    # master's own records of the stored scalograms: they must not come back.
     result = xr.Dataset({"cwt_period": ("id", np.full(unsplit_ds.sizes["id"], 24.0))},
-                        coords={"id": unsplit_ds["id"].values})
-    assert scalograms.stored_group_average_scalograms(merge_period_outputs(stored, result)) == []
+                        coords={"id": unsplit_ds["id"].values}, attrs=dict(stored.attrs))
+    merged = merge_period_outputs(stored, result)
+    assert scalograms.stored_group_average_scalograms(merged) == []
+    assert not [k for k in merged.attrs if str(k).startswith("cwt_scalogram_")]
     # Another method's run leaves them alone.
     ls = result.rename({"cwt_period": "ls_period"})
     assert scalograms.stored_group_average_scalograms(merge_period_outputs(stored, ls))

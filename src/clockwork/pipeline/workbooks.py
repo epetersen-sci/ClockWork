@@ -45,6 +45,7 @@ from clockwork.pipeline.tables import ZT_STAT_ORDER, per_fly_wide, zt_group_summ
 #: The ``level`` choices: per-fly sheets, group sheets, or both.
 LEVELS = ("per_fly", "group", "both")
 PARAMETERS_SHEET = "Parameters"
+STATISTICS_SHEET = "Statistics"
 _MAX_SHEET = 31
 
 
@@ -59,12 +60,17 @@ class ExportOptions:
     bin_minutes: int = 30
     #: Also write per-minute sheets where the analysis has them.
     per_minute: bool = False
+    #: The group tests' family: recommended (per measure, as the pages), welch or rank.
+    stats_family: str = "recommended"
+    #: ``(start_h, end_h)``: a fourth daily total over this ZT window (Sleep &
+    #: activity's custom window); wraps past ZT24 when end < start.
+    custom_window: tuple | None = None
 
     def __post_init__(self):
         if self.level not in LEVELS:
             raise ValueError(f"level must be one of {LEVELS}, got {self.level!r}")
-        if int(self.bin_minutes) <= 0 or 1440 % int(self.bin_minutes):
-            raise ValueError("bin_minutes must divide a day (1440 minutes)")
+        if not 0 < int(self.bin_minutes) <= 1440:
+            raise ValueError("bin_minutes must be between 1 and 1440")
 
     @property
     def per_fly(self):
@@ -82,6 +88,8 @@ class Sheets:
     items: list[tuple[str, pd.DataFrame]] = field(default_factory=list)
     #: (section, setting, value) rows for the Parameters sheet.
     notes: list[tuple[str, str, object]] = field(default_factory=list)
+    #: group_stats results, for the Statistics sheet.
+    stats: list = field(default_factory=list)
 
     def add(self, name, df):
         if df is not None and not (isinstance(df, pd.DataFrame) and df.empty):
@@ -89,6 +97,47 @@ class Sheets:
 
     def note(self, setting, value, section="Units and conventions"):
         self.notes.append((section, setting, value))
+
+    def test(self, *results):
+        """Keep group-test results (``None`` and lists are fine)."""
+        for r in results:
+            if isinstance(r, (list, tuple)):
+                self.test(*r)
+            elif r is not None:
+                self.stats.append(r)
+
+
+# ---------------------------------------------------------------------------
+# Statistics: the tests the pages draw on their figures
+# ---------------------------------------------------------------------------
+#
+# The same functions, families and measures as the pages (docs/stats-inventory.md),
+# across every group: the pages' view with no facet panels. Only for workbooks
+# that write group sheets, since a test compares groups.
+
+
+def _family(options, recommended):
+    from clockwork.core import group_stats
+
+    return group_stats.resolve_family(recommended, options.stats_family)
+
+
+def _compare(sheets, options, df, col, recommended, measure, *, group_col="Group"):
+    from clockwork.core import group_stats
+
+    if not options.group or df is None or df.empty or col not in df.columns:
+        return
+    order = sorted({str(g) for g in df[group_col].dropna()})
+    frame = df.assign(**{group_col: df[group_col].astype(str)})
+    sheets.test(
+        group_stats.compare_frame(
+            frame, col, group_col, _family(options, recommended), order=order, measure=measure
+        )
+    )
+
+
+def _epoch_text(epoch):
+    return f" ({epoch})" if epoch else ""
 
 
 # ---------------------------------------------------------------------------
@@ -217,9 +266,22 @@ def per_minute(view, var):
     return frame.reset_index()
 
 
-def _curve_sheets(sheets, ds, var, axis, label, axis_label, options):
-    """Per fly: one row per fly, one column per axis value. Group: one row per
-    axis value, Mean/SD/N per group."""
+def _peak_normalised(mat):
+    """Each row divided by its own maximum, as the Periodograms tab draws them, so
+    the group average describes shape rather than whichever fly was loudest."""
+    import warnings
+
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        peaks = np.nanmax(mat, axis=1, keepdims=True)
+    peaks = np.where(np.isfinite(peaks) & (peaks != 0), peaks, np.nan)
+    return mat / peaks
+
+
+def _curve_sheets(sheets, ds, var, axis, label, axis_label, options, *, normalize=False):
+    """Per fly: one row per fly, one column per axis value, as stored. Group: one
+    row per axis value, Mean/SD/N per group, of the curves the Periodograms tab
+    averages (each fly's normalised to its peak when ``normalize``)."""
     if var not in ds.data_vars or axis not in ds.coords:
         return
     da = ds[var].transpose("id", axis)
@@ -233,10 +295,16 @@ def _curve_sheets(sheets, ds, var, axis, label, axis_label, options):
     if options.per_fly:
         sheets.add(f"{label} per fly", frame)
     if options.group:
-        long = frame.melt(id_vars=["ID", "Group"], var_name=axis_label, value_name="value")
+        shown = frame.copy()
+        value_cols = [c for c in shown.columns if c not in ("ID", "Group")]
+        if normalize:
+            shown[value_cols] = _peak_normalised(shown[value_cols].to_numpy(dtype=float))
+        long = shown.melt(id_vars=["ID", "Group"], var_name=axis_label, value_name="value")
         long[axis_label] = long[axis_label].astype(float)
         sheets.add(f"{label} group", grouped(long, ["value"], by=[axis_label]))
     sheets.note(f"{label} axis", axis_label)
+    if normalize:
+        sheets.note(f"{label} group", "mean of each fly's curve divided by its own peak, as plotted")
 
 
 # ---------------------------------------------------------------------------
@@ -249,12 +317,26 @@ _TOTAL_COLS = ["All Day", "Day Only", "Night Only"]
 def _totals(sheets, view, var, options, epoch, title):
     from clockwork.core import plotting
 
-    per_fly = plotting.per_fly_summary_table(view, var, bin_size_minutes=options.bin_minutes)
+    per_fly = plotting.per_fly_summary_table(
+        view, var, bin_size_minutes=options.bin_minutes, custom_window=options.custom_window
+    )
     per_fly = _with_ids(per_fly, id_col="ID", group_col="Group")
+    measures = list(_TOTAL_COLS)
+    if options.custom_window is not None and plotting.CUSTOM_PERIOD in per_fly.columns:
+        lo, hi = options.custom_window
+        label = f"Custom ZT{lo:g}-{hi:g}"
+        per_fly = per_fly.rename(columns={plotting.CUSTOM_PERIOD: label})
+        measures.append(label)
     if options.per_fly:
         sheets.add(_sheet(f"{title} totals per fly", epoch), per_fly)
     if options.group:
-        sheets.add(_sheet(f"{title} totals group", epoch), grouped(per_fly, _TOTAL_COLS))
+        sheets.add(_sheet(f"{title} totals group", epoch), grouped(per_fly, measures))
+    from clockwork.core import group_stats
+
+    # Sleep minutes are bounded and pile up at the ends; activity counts are not.
+    family = group_stats.RANK if var == "sleep" else group_stats.WELCH
+    for col in measures:
+        _compare(sheets, options, per_fly, col, family, f"{title} {col}{_epoch_text(epoch)}")
 
 
 def build_activity(ds, options):
@@ -294,6 +376,12 @@ def build_sleep_bouts(ds, options):
             sheets.add(_sheet("Every bout", epoch), _with_ids(sleep_analysis.raw_bout_dataframe(view)))
         if options.group:
             sheets.add(_sheet("Bouts group", epoch), grouped(summary, measures))
+        from clockwork.core import group_stats
+
+        _compare(
+            sheets, options, summary, "log_mean_duration_min", group_stats.RANK,
+            f"Geometric mean bout duration (min){_epoch_text(epoch)}",
+        )
     sheets.note("Bout durations", "minutes; log_mean is the geometric mean of a fly's bouts")
     sheets.note("Bout times", "start_time/end_time in minutes from ZT0 of day 1")
     return sheets
@@ -318,6 +406,13 @@ def build_sleep_states(ds, options):
                 sheets.add(_sheet("Initiation per fly", epoch), _with_ids(wide.reset_index()))
         if options.group:
             sheets.add(_sheet("State totals group", epoch), grouped(totals, state_cols))
+            waves = ssm.compute_normalized_waveforms(view, bin_size_min=options.bin_minutes)
+            if waves is not None and not waves.empty:
+                waves = waves.rename(columns={"group": "Group"})
+                waves.insert(
+                    3, "zt_hours", dam_utilities.zt_bin_to_hours(waves["zt_bin_minute"], options.bin_minutes)
+                )
+                sheets.add(_sheet("Waveforms group", epoch), waves)
             # The gate's phase is a time of day, so it is averaged on the circle.
             sheets.add(_sheet("Gating group", epoch), ssm.group_gates(circular.rename(
                 columns={"ID": "id", "Group": "group"}) if circular is not None else None))
@@ -326,7 +421,23 @@ def build_sleep_states(ds, options):
                     _sheet("Initiation group", epoch),
                     grouped(_with_ids(init), ["probability"], by=["state", "bin_hour"]),
                 )
+            from clockwork.core import group_stats
+
+            for col in state_cols:
+                _compare(
+                    sheets, options, totals, col, group_stats.RANK,
+                    f"{col} sleep (min){_epoch_text(epoch)}",
+                )
+            # Within each group and state: are the flies' mean phases concentrated?
+            if circular is not None and not circular.empty:
+                for (group, state), block in circular.groupby(["Group", "state"], sort=True):
+                    sheets.test(
+                        group_stats.rayleigh(
+                            block["mean_phase_h"], group=group, measure=f"{state}{_epoch_text(epoch)}"
+                        )
+                    )
     sheets.note("State totals", "minutes in each state in an average day")
+    sheets.note("Waveforms", "group mean profile / its maximum; scale = that maximum (min/h); SEM between flies")
     sheets.note("Gating group", "phases averaged circularly (the mean of ZT23 and ZT1 is ZT0)")
     return sheets
 
@@ -378,6 +489,12 @@ def build_period(ds, options):
             g = grouped(per_fly[keep], [f"{label} period (h)"])
             if g is not None:
                 parts.append(g)
+            from clockwork.core import group_stats
+
+            _compare(
+                sheets, options, per_fly[keep], f"{label} period (h)", group_stats.WELCH,
+                f"{label} period (h), rhythmic flies",
+            )
         if parts:
             sheets.add("Period group", pd.concat(parts))
     sheets.note("Mean period", "over each method's rhythmic flies only")
@@ -392,14 +509,23 @@ def build_rhythmicity(ds, options):
     for key, label, period, strength, strength_label, call in _METHODS:
         if call is None or call not in ds.coords or strength not in ds.data_vars:
             continue
-        per_fly = _per_fly_frame(
-            ds,
-            {
-                f"{strength_label}": np.asarray(ds[strength].values, dtype=float),
-                "Period (h)": np.asarray(ds[period].values, dtype=float) if period in ds else np.nan,
-                "Rhythmic": np.asarray(ds[call].values, dtype=bool),
-            },
-        )
+        # The record each fly had in the epoch the method ran on, against the
+        # floor below which it gets no period: flagged, never filtered.
+        epoch = str(ds.attrs.get(f"{key}_phase", "DD"))
+        view = dam_utilities.select_phase(ds, epoch)[0] if epoch in ("LD", "DD") else ds
+        days = dam_utilities.dd_record_days(view)
+        floor = ds.attrs.get(f"{key}_min_num_days")
+        record = np.array([days.get(str(f), np.nan) for f in ds["id"].values])
+        columns = {
+            f"{strength_label}": np.asarray(ds[strength].values, dtype=float),
+            "Period (h)": np.asarray(ds[period].values, dtype=float) if period in ds else np.nan,
+            "Rhythmic": np.asarray(ds[call].values, dtype=bool),
+            f"{epoch} record (days)": np.round(record, 2),
+        }
+        if floor is not None:
+            columns["Below the floor"] = record < float(floor)
+            sheets.note(f"{label} minimum days", float(floor), section="Rhythmicity")
+        per_fly = _per_fly_frame(ds, columns)
         threshold = ds.attrs.get(
             {"ls": "ls_power_threshold", "ac": "ac_ri_threshold", "cwt": "cwt_rhythmicity_threshold"}[key]
         )
@@ -407,25 +533,40 @@ def build_rhythmicity(ds, options):
             sheets.add(f"{label} per fly", per_fly)
         if options.group:
             sheets.add(f"{label} strength group", grouped(per_fly, [strength_label]))
+        from clockwork.core import group_stats
+
+        _compare(sheets, options, per_fly, strength_label, group_stats.WELCH, f"Rhythm strength ({label})")
         sheets.note(f"{label} cutoff", threshold, section="Rhythmicity")
     if options.group:
         summary = summarize_rhythmicity(ds)
         if not summary.empty:
             sheets.add("Percent rhythmic", summary.rename(columns={"group": "Group", "algorithm": "Method"}))
+            from clockwork.core import group_stats
+
+            # One test per method: does the share of rhythmic flies differ by group?
+            for algorithm, block in summary.groupby("algorithm", sort=False):
+                counts = {
+                    r["group"]: (r["n_rhythmic"], r["n_total"])
+                    for _, r in block.iterrows()
+                    if r["group"] != "ALL"
+                }
+                sheets.test(
+                    group_stats.compare_proportions(counts, measure=f"Rhythmic flies ({algorithm})")
+                )
     return sheets
 
 
 def build_spectra(ds, options):
     sheets = Sheets()
     mesa = "mesa_display_periodogram" if "mesa_display_periodogram" in ds else "mesa_periodogram"
-    for var, axis, label, axis_label in (
-        ("ls_periodogram", "ls_periodogram_periods", "LS", "Period (h)"),
-        ("ac_correlogram", "ac_lag", "AC", "Lag (h)"),
-        ("cwt_powerseries", "cwt_periodogram_periods", "CWT", "Period (h)"),
-        (mesa, "mesa_periodogram_periods", "MESA", "Period (h)"),
+    for var, axis, label, axis_label, normalize in (
+        ("ls_periodogram", "ls_periodogram_periods", "LS", "Period (h)", True),
+        ("ac_correlogram", "ac_lag", "AC", "Lag (h)", False),
+        ("cwt_powerseries", "cwt_periodogram_periods", "CWT", "Period (h)", True),
+        (mesa, "mesa_periodogram_periods", "MESA", "Period (h)", True),
     ):
-        _curve_sheets(sheets, ds, var, axis, label, axis_label, options)
-    sheets.note("Spectra", "as computed, not normalised to each fly's peak (the Periodograms tab normalises)")
+        _curve_sheets(sheets, ds, var, axis, label, axis_label, options, normalize=normalize)
+    sheets.note("Per-fly spectra", "as computed (not normalised)")
     return sheets
 
 
@@ -504,6 +645,10 @@ def build_hmm(ds, options):
             sheets.add("States per minute", per_minute(ds, "hmm_state"))
     if options.group:
         sheets.add("Occupancy group", grouped(occ, names))
+    from clockwork.core import group_stats
+
+    for name in names:
+        _compare(sheets, options, occ, name, group_stats.WELCH, f"{name} occupancy (%)")
         for name in names:
             sheets.add(
                 f"{name} ZT group",
@@ -556,9 +701,58 @@ def build_sleep_deprivation(ds, options):
         sheets.add("Phase totals group", grouped(totals, ["light_sleep_min", "dark_sleep_min", "total_sleep_min"], by=["day_label"]))
         sheets.add("Rebound group", grouped(rebound, ["rebound_pct"], by=["recovery_day", "phase"]))
         sheets.add("Cumulative group", grouped(cumulative, ["cumulative_diff_min"], by=["recovery_day"]))
+    _sd_tests(sheets, options, totals, rebound, cumulative)
     sheets.note("Profiles", "fraction of each bin asleep (0-1); difference = recovery - baseline")
     sheets.note("Rebound", "(recovery - baseline) / baseline x 100, per phase (Shaw et al. 2002)")
     return sheets
+
+
+def _sd_tests(sheets, options, totals, rebound, cumulative=None):
+    """As the Sleep deprivation page: groups compared per day and phase, then each
+    group's baseline against each recovery day on the same flies (Holm across
+    recovery days), and the rebound compared between groups."""
+    from clockwork.core import group_stats
+    from clockwork.core import sleep_deprivation as sd
+
+    if not options.group or totals is None or totals.empty:
+        return
+    family = _family(options, group_stats.WELCH)
+    phases = (("light_sleep_min", "Light Phase (ZT0-12)"), ("dark_sleep_min", "Dark Phase (ZT12-24)"))
+    days = list(dict.fromkeys(totals["day_label"]))
+    for day in days:
+        for col, name in phases:
+            _compare(
+                sheets, options, totals[totals["day_label"] == day], col, group_stats.WELCH,
+                f"{day} — {name}",
+            )
+    base = totals[totals["day_label"] == sd.BASELINE_LABEL]
+    for grp in sorted(set(totals["Group"])):
+        for col, name in phases:
+            before = base[base["Group"] == grp].set_index("ID")[col]
+            tests = []
+            for day in days:
+                if day == sd.BASELINE_LABEL:
+                    continue
+                after = totals[(totals["day_label"] == day) & (totals["Group"] == grp)].set_index("ID")[col]
+                tests.append(
+                    group_stats.compare_paired(
+                        before, after, family, labels=(sd.BASELINE_LABEL, day),
+                        measure=f"{grp} — {name}",
+                    )
+                )
+            sheets.test(group_stats.holm(tests, "recovery days"))
+    if cumulative is not None and not cumulative.empty:
+        for day, block in cumulative.groupby("recovery_day", sort=True):
+            _compare(
+                sheets, options, block, "cumulative_diff_min", group_stats.WELCH,
+                f"Recovery Day {day} — cumulative difference at ZT24 (min)",
+            )
+    if rebound is not None and not rebound.empty:
+        for (day, phase), block in rebound.groupby(["recovery_day", "phase"], sort=True):
+            _compare(
+                sheets, options, block, "rebound_pct", group_stats.WELCH,
+                f"Rebound (%), recovery day {day} — {phase}",
+            )
 
 
 def build_phase_shift(ds, options):
@@ -568,7 +762,25 @@ def build_phase_shift(ds, options):
     gres, pres = ps.group_phase_results(ds)
     if gres is not None:
         if options.group:
-            sheets.add("Group vs control by day", gres["per_day"])
+            per_day = gres["per_day"]
+            sheets.add("Group vs control by day", per_day)
+            # A day-by-group grid: the layout to read a shift off by eye, and the one
+            # that pastes straight into a figure or a stats package.
+            for col, name in (
+                ("phase_difference_hours", "Difference grid"),
+                ("phase_difference_from_baseline_hours", "From baseline grid"),
+            ):
+                if col in per_day and per_day[col].notna().any():
+                    sheets.add(name, per_day.pivot_table(index="day_index", columns="group", values=col))
+            sheets.add(
+                "Controls",
+                pd.DataFrame(
+                    [
+                        {"Group": g, "Compared against": c if c is not None else ""}
+                        for g, c in sorted(gres["control_map"].items())
+                    ]
+                ),
+            )
         if pres is not None:
             per_fly = _with_ids(pres["per_fly"])
             if options.per_fly:
@@ -576,6 +788,15 @@ def build_phase_shift(ds, options):
             if options.group:
                 sheets.add("Phase response group", ps.summarize_phase_response(pres["per_fly"]))
                 sheets.add("No response", pres["dropped"])
+                from clockwork.core import group_stats
+
+                # Each pulsed group against its own unpulsed control (Holm across
+                # the pulse times), as the phase response curve is labelled.
+                sheets.test(
+                    group_stats.vs_control(
+                        pres["per_fly"], "response_hours", _family(options, group_stats.WELCH), zt_col="zt"
+                    )
+                )
         sheets.note("Phase response", "control minus fly, hours: an advance is positive", section="Phase shift")
     fres = ps.fly_phase_results(ds)
     if fres is not None:
@@ -596,6 +817,9 @@ def build_phase_shift(ds, options):
                 "Regression group",
                 grouped(ok, ["phase_shift_hours", "pre_period_hours", "post_period_hours"]),
             )
+            from clockwork.core import group_stats
+
+            _compare(sheets, options, ok, "phase_shift_hours", group_stats.WELCH, "Phase shift (h)")
         sheets.note("Regression group", "flies whose fit succeeded (status ok)", section="Phase shift")
     return sheets
 
@@ -821,6 +1045,8 @@ def parameters_sheet(ds, analysis, options, notes=()):
         ("Export", "ZT bin (minutes)", int(options.bin_minutes)),
         ("Export", "Non-default epoch included", bool(options.other_epoch)),
         ("Export", "Per-minute sheets", bool(options.per_minute)),
+        ("Export", "Custom ZT window (h)", "" if options.custom_window is None else
+         f"{options.custom_window[0]:g}-{options.custom_window[1]:g}"),
         ("Export", "Exported", _dt.datetime.now().isoformat(timespec="seconds")),
         ("Export", "ClockWork version", clockwork.__version__),
         ("Dataset", "Experiment", ds.attrs.get("experiment_name", "")),
@@ -888,6 +1114,18 @@ def build_workbook(ds, key, options=None):
     if reason:
         raise ValueError(f"{analysis.label}: {reason}")
     sheets = analysis.build(ds, options)
+    if options.group and sheets.stats:
+        from clockwork.core import group_stats
+
+        sheets.add(STATISTICS_SHEET, group_stats.stats_table(sheets.stats))
+        sheets.note(
+            "Statistics",
+            group_stats.SETTINGS.get(options.stats_family, options.stats_family),
+            section="Export",
+        )
+        sheets.note(
+            "Statistics tests", "one value per fly, every group; see docs/stats-inventory.md", section="Export"
+        )
     names = _sheet_names([n for n, _ in sheets.items] + [PARAMETERS_SHEET])
     out = list(zip(names[:-1], [df for _, df in sheets.items]))
     out.append((names[-1], parameters_sheet(ds, analysis, options, sheets.notes)))
@@ -912,3 +1150,55 @@ def workbook_filename(ds, key):
     """``<Analysis>_<experiment>.xlsx`` (no experiment part when it has none)."""
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", BY_KEY[key].label).strip("_")
     return f"{stem}{dam_utilities.experiment_suffix(ds)}.xlsx"
+
+
+# ---------------------------------------------------------------------------
+# Writing a set of workbooks
+# ---------------------------------------------------------------------------
+
+#: Large, slow to write, and rarely wanted: unticked by default on Export Data.
+HEAVY = ("cwt_ridges", "scalograms", "sleep_wavelets")
+
+
+@dataclass
+class ExportResult:
+    folder: object
+    files: list = field(default_factory=list)
+    zip_path: object = None
+    #: {analysis key: why it was not written}
+    failed: dict = field(default_factory=dict)
+
+
+def export_workbooks(ds, keys, options=None, folder=".", *, make_zip=False, progress=None):
+    """Write one workbook per analysis in ``keys`` into ``folder``.
+
+    An analysis that cannot be built is reported in ``failed`` and the rest are
+    still written. ``make_zip`` also writes ``<folder>.zip`` beside the folder,
+    holding the same files. ``progress(done, total, label)`` is called before
+    each workbook.
+    """
+    import zipfile
+    from pathlib import Path
+
+    options = options or ExportOptions()
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    result = ExportResult(folder=folder)
+    keys = list(keys)
+    for i, key in enumerate(keys):
+        if progress is not None:
+            progress(i, len(keys), BY_KEY[key].label)
+        try:
+            path = folder / workbook_filename(ds, key)
+            write_workbook(path, build_workbook(ds, key, options))
+            result.files.append(path)
+        except Exception as exc:  # one analysis failing must not cost the others
+            result.failed[key] = str(exc)
+    if progress is not None:
+        progress(len(keys), len(keys), "")
+    if make_zip and result.files:
+        result.zip_path = folder.parent / f"{folder.name}.zip"
+        with zipfile.ZipFile(result.zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for path in result.files:
+                zf.write(path, arcname=f"{folder.name}/{path.name}")
+    return result

@@ -27,9 +27,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from clockwork.core import dam_utilities
+from clockwork.core import dam_utilities, large_components
 from clockwork.core.load_and_save_datasets import save_dataset_to_netcdf
 from clockwork.pipeline import tables as _tables
+from clockwork.pipeline import workbooks
 from clockwork.pipeline.data import (
     apply_groups,
     build_dataset,
@@ -82,6 +83,8 @@ class RunOutputs:
     report: Path | None = None
     #: The CWT group-averaged scalograms written (pipeline.scalograms' manifest).
     scalograms: list[dict] = field(default_factory=list)
+    #: The Excel workbooks written (or the one .zip holding them).
+    workbooks: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -236,7 +239,8 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
     if cfg.outputs.dataset:
         with step("save dataset"):
             outputs.dataset = out_dir / f"{loaded.experiment}.nc"
-            save_dataset_to_netcdf(ds, str(outputs.dataset))
+            to_save = ds if cfg.outputs.large_components else large_components.drop(ds)
+            save_dataset_to_netcdf(to_save, str(outputs.dataset))
 
     names = cfg.outputs.tables if cfg.outputs.tables is not None else _tables.available(ds)
     if names:
@@ -246,6 +250,28 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
                 path = out_dir / "tables" / f"{name}.csv"
                 _tables.TABLES[name](ds).to_csv(path, index=False)
                 outputs.tables[name] = path
+
+    wanted = _workbook_keys(ds, cfg.outputs.workbooks)
+    if wanted:
+        with step("workbooks"):
+            options = workbooks.ExportOptions(
+                level=cfg.outputs.workbook_data,
+                bin_minutes=cfg.outputs.workbook_bin_minutes,
+                other_epoch=cfg.outputs.workbook_other_epoch,
+                stats_family=cfg.outputs.group_stats,
+            )
+            zipped = cfg.outputs.workbook_output == "zip"
+            result = workbooks.export_workbooks(
+                ds, wanted, options, out_dir / "workbooks", make_zip=zipped
+            )
+            if zipped:
+                shutil.rmtree(result.folder)
+                outputs.workbooks = [result.zip_path] if result.zip_path else []
+            else:
+                outputs.workbooks = list(result.files)
+            for key, why in result.failed.items():
+                record.warnings.append(f"workbook {key} not written: {why}")
+                outputs.warnings.append(f"workbook {key} not written: {why}")
 
     if cfg.outputs.qc_report:
         with step("qc report"):
@@ -257,8 +283,8 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
 
 
 #: What a run writes into its folder, by name. --force replaces exactly these.
-_OUTPUT_FILES = ("config.resolved.yaml", "qc_report.html", "run.log")
-_OUTPUT_DIRS = ("tables", "scalograms")
+_OUTPUT_FILES = ("config.resolved.yaml", "qc_report.html", "run.log", "workbooks.zip")
+_OUTPUT_DIRS = ("tables", "scalograms", "workbooks")
 
 
 def _clear_previous_outputs(out_dir: Path, experiment: str) -> None:
@@ -274,3 +300,12 @@ def _clear_previous_outputs(out_dir: Path, experiment: str) -> None:
     for name in _OUTPUT_DIRS:
         if (out_dir / name).is_dir():
             shutil.rmtree(out_dir / name)
+
+
+def _workbook_keys(ds, requested):
+    """The workbooks to write: ``requested`` (those the run can make), or by
+    default every one it can make except the large ones."""
+    available = {k for k, why in workbooks.availability(ds).items() if why is None}
+    if requested is None:
+        return [a.key for a in workbooks.ANALYSES if a.key in available and a.key not in workbooks.HEAVY]
+    return [k for k in requested if k in available]

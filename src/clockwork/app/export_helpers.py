@@ -309,3 +309,59 @@ def save_group_average_scalograms(group_averages, out_dir, ds=None):
     from clockwork.pipeline.scalograms import save_group_average_scalograms as _save
 
     return _save(group_averages, out_dir, ds=ds)
+
+
+def save_workbook_button(
+    label, ds, analysis, key, *, bin_minutes=30, custom_window=None, other_epoch=False, help=None
+):
+    """Save one analysis's workbook — the one Save & export → Export data writes —
+    from this page's view of the data.
+
+    The page's shortcut and the central export are the same builder
+    (:func:`clockwork.pipeline.workbooks.build_workbook`), so they cannot offer
+    different tables. ``ds`` is the page's view: its group selection, and its
+    lighting epoch when the page shows one, which the file name then carries.
+    Written into ``Data Exports<experiment>/`` in the working folder.
+    """
+    import streamlit as st
+
+    from clockwork.app.data_export_view import export_folder
+    from clockwork.core.dataset_meta import PHASE_DD, PHASE_LD, dataset_phase
+    from clockwork.pipeline import workbooks
+
+    reason = workbooks.availability(ds).get(analysis)
+    if st.button(label, key=key, help=help or reason, disabled=reason is not None):
+        try:
+            folder = export_folder(ds)
+            os.makedirs(folder, exist_ok=True)
+            name = workbooks.workbook_filename(ds, analysis)
+            epoch = dataset_phase(ds)
+            if epoch in (PHASE_LD, PHASE_DD) and analysis in ("activity", "sleep", "sleep_bouts", "sleep_states"):
+                name = name.replace(".xlsx", f"_{epoch}.xlsx")
+            path = os.path.join(folder, name)
+            sheets = workbooks.build_workbook(
+                ds,
+                analysis,
+                workbooks.ExportOptions(
+                    bin_minutes=int(bin_minutes), custom_window=custom_window, other_epoch=other_epoch
+                ),
+            )
+            workbooks.write_workbook(path, sheets)
+            _remember(key, f"Saved {len(sheets)} sheet(s) to `{path}`")
+        except Exception as e:
+            st.error(f"Excel export failed: {e}")
+            return None
+    _show_remembered(key)
+    return None
+
+
+def only_groups(ds, groups):
+    """``ds`` narrowed to the flies of ``groups`` (all of them when ``groups`` is
+    empty or the dataset has no ``group``): the selection a page shows, for its
+    save button."""
+    import numpy as np
+
+    if not groups or "group" not in ds.coords:
+        return ds
+    keep = np.isin(np.asarray(ds["group"].values).astype(str), [str(g) for g in groups])
+    return ds.isel(id=np.flatnonzero(keep)) if keep.any() else ds
