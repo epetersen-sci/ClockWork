@@ -44,7 +44,6 @@ because nobody wants them computed unseen.
 """
 
 import numpy as np
-import pandas as pd
 import streamlit as st
 
 from clockwork import pipeline
@@ -132,7 +131,7 @@ def _cached_chi_sq(fp, group, _cwt, states):
     the run became per genotype: without `group` the key is the same for every
     genotype and the first one's periodogram is served for all of them.
     """
-    return ultradian_rhythmicity_chi_sq(_cwt, states=states)
+    return ultradian_rhythmicity_chi_sq(_cwt, states=states, **ssm.ULTRADIAN_CHISQ_SETTINGS)
 
 
 # ---------------------------------------------------------------------------
@@ -398,21 +397,19 @@ if _has_state_masks and st.checkbox(
                 charts.plotly_chart(_fig, width="stretch")
         stats_ui.notice(_ss_stats)
 
-        _ss_group = plotting.sleep_state_totals_bars(phase_ds, as_percent=_ss_pct)[1]
-        ex.save_excel_button(
-            "Save sleep-state totals (.xlsx)",
-            [
-                ("summary", _ss_group),
-                # Mean row per genotype on the exported copy only — the violins
-                # above read _ss_per_fly itself.
-                ("per_fly", ex.with_group_means(_ss_per_fly)),
-                stats_ui.sheet(_ss_stats),
-            ],
+        # The whole Sleep states workbook (totals, waveforms, initiation, gating,
+        # with the tests), both epochs: the same builder as Save & export → Export
+        # data, for the flies selected here.
+        ex.save_workbook_button(
+            "Save Sleep states workbook (.xlsx)",
             ds,
-            "sleep_state_totals",
+            "sleep_states",
             key="dl_sleep_states",
-            help="The group mean ± SEM per state, the per-fly values behind it, and "
-            "the statistics shown on the figures.",
+            bin_minutes=bin_size_min,
+            other_epoch=True,
+            help="State totals, normalised waveforms, bout initiation and circadian "
+            "gating, per fly and per group, LD and DD, with the statistics and a "
+            "Parameters sheet. The same workbook as Save & export → Export data.",
         )
 
 st.divider()
@@ -516,20 +513,7 @@ if tab_wave.open:
                 "result across independent experiments.",
                 icon=":material/info:",
             )
-            # Every panel shown, tagged by epoch, so the export matches the figure
-            # rather than only its left half.
-            waveforms = pd.concat(
-                [frame.assign(epoch=name) for name, frame in panels], ignore_index=True
-            )
-            st.download_button(
-                "Download normalised waveforms (.xlsx)",
-                ex.excel_bytes([("waveforms", waveforms)]),
-                file_name="sleep_state_waveforms_"
-                + "_".join(name for name, _ in panels)
-                + ".xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("These waveforms are saved with the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # Fig 2 — profiles (left column) and initiation probability (right column)
@@ -596,13 +580,7 @@ if tab_init.open:
         )
 
         if init_stats is not None:
-            st.download_button(
-                "Download per-fly initiation probabilities (.xlsx)",
-                ex.excel_bytes([("initiation", init)]),
-                file_name=f"sleep_state_initiation_{phase_used}.xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("Saved with the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # Fig 3 — rose plots and circadian gating
@@ -687,13 +665,7 @@ if tab_rose.open:
                     "(fly, state) profiles judged bimodal."
                 )
             st.dataframe(gates, width="stretch", hide_index=True)
-            st.download_button(
-                "Download per-fly circular statistics (.xlsx)",
-                ex.excel_bytes([("circular", circular), stats_ui.sheet(list(_rayleigh.values()))]),
-                file_name=f"sleep_state_circular_{phase_used}.xlsx",
-                mime=ex.XLSX_MIME,
-                icon=":material/download:",
-            )
+            st.caption("Saved, with the Rayleigh tests, in the Sleep states workbook (the button under the totals, above).")
 
 # ---------------------------------------------------------------------------
 # The CWT, shared by the Scalograms and Ultradian tabs. Expensive, so it runs
@@ -721,7 +693,18 @@ CWT_RUNS = "sleep_states_cwt_runs"
 
 
 def _cwt_runs():
-    return st.session_state.setdefault(CWT_RUNS, {})
+    runs = st.session_state.setdefault(CWT_RUNS, {})
+    # Runs stored on the dataset count as run: a reloaded .nc that kept them
+    # shows them straight away (see _cwt_for).
+    stored = ssm.wavelet_runs(st.session_state.dataset)
+    if stored is not None:
+        for row in stored.to_dict("records"):
+            if row["phase"] == phase_used:
+                runs.setdefault(
+                    (fp, row["group"], row["phase"]),
+                    (float(row["min_period_hours"]), float(row["max_period_hours"])),
+                )
+    return runs
 
 
 def _runs_here():
@@ -784,7 +767,17 @@ def _cached_cwt(fp, _ds, fly_ids, states, p_range, phase):
 
 
 def _cwt_for(group, p_range):
-    """One genotype's surfaces — instant on a cache hit."""
+    """One genotype's surfaces: the run stored on the dataset when it was made
+    with these flies and this range, else computed (instant on a cache hit)."""
+    stored = ssm.stored_wavelet_run(
+        st.session_state.dataset,
+        group=group,
+        phase=phase_used,
+        period_range=p_range,
+        fly_ids=_fly_ids_for(group),
+    )
+    if stored is not None:
+        return stored
     return _cached_cwt(
         fp,
         phase_ds,
@@ -889,6 +882,31 @@ if tab_scal.open:
         else:
             with st.spinner(f"Computing wavelet transforms for {cwt_group}…"):
                 cwt = _cwt_for(cwt_group, wanted_range)
+            if run_cwt and len(cwt.data_vars):
+                # The run and the per-fly ultradian tests are kept ON the master
+                # dataset (ARCHITECTURE rules 5 and 11), replacing this group's
+                # earlier run for this epoch, so they survive a .nc reload and the
+                # exports can read them. The run is a large component: Save &
+                # export can leave it out of the file.
+                with st.spinner("Testing each fly's ultradian amplitude…"):
+                    _master = ssm.add_ultradian_results(
+                        st.session_state.dataset,
+                        cwt,
+                        group=cwt_group,
+                        phase=phase_used,
+                        states=tuple(states_present),
+                        period_range=wanted_range,
+                    )
+                    _master = ssm.add_wavelet_run(
+                        _master,
+                        cwt,
+                        group=cwt_group,
+                        phase=phase_used,
+                        period_range=wanted_range,
+                        fly_ids=fly_ids,
+                    )
+                st.session_state.dataset = _master
+                st.session_state.analyses = detect_analyses(_master)
 
             st.caption(
                 f"{cwt_group} · {len(fly_ids)} flies · "
@@ -1049,7 +1067,9 @@ if tab_ultra.open:
                 if test == "Lomb-Scargle":
                     from clockwork.core.periodograms import ultradian_rhythmicity_ls
 
-                    ls = ultradian_rhythmicity_ls(cwt, states=tuple(states_present))
+                    ls = ultradian_rhythmicity_ls(
+                        cwt, states=tuple(states_present), **ssm.ULTRADIAN_LS_SETTINGS
+                    )
                     rows = [
                         {
                             "state": state,
@@ -1074,27 +1094,13 @@ if tab_ultra.open:
                             "significant at a false-alarm probability below 0.05."
                         )
                         st.dataframe(rows, width="stretch", hide_index=True)
-                        ls_per_fly = pd.DataFrame(
-                            {
-                                "id": ls["id"].values,
-                                **{
-                                    f"{quantity}_{state}": ls[
-                                        f"ultra_ls_{quantity}_{state}"
-                                    ].values
-                                    for state in states_present
-                                    for quantity in ("period", "power", "fap")
-                                    if f"ultra_ls_{quantity}_{state}" in ls.data_vars
-                                },
-                            }
-                        )
-                        st.download_button(
-                            "Download per-fly Lomb-Scargle results (.xlsx)",
-                            ex.excel_bytes([("lomb_scargle", ls_per_fly)]),
-                            file_name=(
-                                f"ultradian_ls_{req_group}_{phase_used}.xlsx"
-                            ),
-                            mime=ex.XLSX_MIME,
-                            icon=":material/download:",
+                        # Every group and epoch run so far, both tests: the same
+                        # workbook as Save & export → Export data.
+                        ex.save_workbook_button(
+                            "Save Ultradian rhythms workbook (.xlsx)",
+                            st.session_state.dataset,
+                            "ultradian",
+                            key="dl_ultradian",
                         )
                     else:
                         st.info("No Lomb-Scargle result could be computed.")

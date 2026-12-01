@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from clockwork.pipeline.data import (
     _COLUMN_FOR,
@@ -46,6 +46,24 @@ CONFIG_VERSION = 1
 #: Analyses that exist in the GUI but not (yet) in a config file. Naming one is
 #: an error that says so, rather than "unknown key".
 GUI_ONLY = {"phase_shift": "Phase shift", "sleep_deprivation": "Sleep deprivation"}
+
+#: The Excel workbooks a run can write (pipeline.workbooks.ANALYSES keys).
+WorkbookName = Literal[
+    "activity",
+    "sleep",
+    "sleep_bouts",
+    "sleep_states",
+    "period",
+    "rhythmicity",
+    "spectra",
+    "cwt_ridges",
+    "scalograms",
+    "hmm",
+    "sleep_deprivation",
+    "phase_shift",
+    "ultradian",
+    "sleep_wavelets",
+]
 
 TableName = Literal[
     "period_summary",
@@ -122,6 +140,21 @@ class OutputsConfig(_Section):
     dir: str = "results"
     #: Save the analysed dataset (.nc).
     dataset: bool = True
+    #: Keep the large components (CWT ridges, spectra, scalograms...) in the .nc,
+    #: as Save & export's "Save large components" does. false leaves them out.
+    large_components: bool = True
+    #: Excel workbooks, one per analysis — the ones Save & export → Export data
+    #: writes. None = every one the run can make except the large ones
+    #: (cwt_ridges, scalograms, sleep_wavelets); [] = none.
+    workbooks: list[WorkbookName] | None = None
+    #: per_fly, group (Mean/SD/N per group, with the statistics) or both.
+    workbook_data: Literal["per_fly", "group", "both"] = "both"
+    #: ZT bin of every time-of-day sheet.
+    workbook_bin_minutes: int = Field(30, ge=1, le=1440)
+    #: Also write DD sheets for activity and sleep (LD is the default epoch).
+    workbook_other_epoch: bool = False
+    #: Where the workbooks go: a workbooks/ folder, or workbooks.zip instead.
+    workbook_output: Literal["folder", "zip"] = "folder"
     #: CSV tables to write. None = every table the analyses that ran can make.
     tables: list[TableName] | None = None
     qc_report: bool = True

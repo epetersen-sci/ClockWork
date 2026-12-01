@@ -347,9 +347,9 @@ def test_the_page_runs_the_matched_comparison(app, pulse_ds):
     assert run, "the run button is missing"
     at = run[0].click().run()
     assert not at.exception, f"run raised: {at.exception}"
-    assert "phase_shift_group_results" in at.session_state
-
-    res = at.session_state["phase_shift_group_results"]
+    # The result is stored on the dataset, so it survives a .nc save and reload.
+    res, _ = ps.group_phase_results(at.session_state["dataset"])
+    assert res is not None, "the comparison was not stored on the dataset"
     per_day = res["per_day"]
     assert res["control_map"]["A_ZT15"] == "A_no pulse"
 
@@ -388,7 +388,7 @@ def test_the_page_builds_the_phase_response_from_the_same_click(app, pulse_ds):
     at = run[0].click().run()
     assert not at.exception, f"run raised: {at.exception}"
 
-    pres = at.session_state["phase_shift_response"]
+    _, pres = ps.group_phase_results(at.session_state["dataset"])
     assert pres is not None, "the response was not computed"
     per_fly = pres["per_fly"]
     assert not per_fly.empty

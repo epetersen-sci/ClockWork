@@ -503,6 +503,10 @@ def merge_period_outputs(master: xr.Dataset, result: xr.Dataset) -> xr.Dataset:
     to_drop = [v for v in (scalar_vars + array_vars + scalar_coords) if v in master]
     if to_drop:
         master = master.drop_vars(to_drop, errors="ignore")
+    if "cwt_period" in result.data_vars:
+        # A new CWT run: the group scalograms stored from the old one describe a
+        # transform that no longer matches (ARCHITECTURE rule 8).
+        master = dam_utilities.drop_outputs_with_prefix(master, ("cwt_scalogram_",))
     if scalar_vars or array_vars:
         outputs = result[scalar_vars + array_vars]
         # The variables travel with every coord on their dims, phase-view
@@ -519,7 +523,10 @@ def merge_period_outputs(master: xr.Dataset, result: xr.Dataset) -> xr.Dataset:
             {c: ("id", result[c].reindex(id=ids).values) for c in scalar_coords}
         )
     for k, v in result.attrs.items():
-        if k.startswith(prefixes):
+        # Never a stored table's or dataset's record: the result was computed on a
+        # copy of the master and carries the master's own records with it, so
+        # copying one back would re-point at results the drop above removed.
+        if k.startswith(prefixes) and not k.endswith(("__table", "__dataset")):
             master.attrs[k] = v
     return master.reindex(id=order)
 

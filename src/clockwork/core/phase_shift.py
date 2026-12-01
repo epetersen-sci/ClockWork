@@ -2122,3 +2122,237 @@ def bootstrap_group_phase_difference(
     out.attrs["ci"] = float(ci)
     out.attrs["seed"] = int(seed)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Results kept on the dataset (ARCHITECTURE rules 5-7)
+# ---------------------------------------------------------------------------
+#
+# The page's two analyses answer different questions, so each keeps its own
+# latest result, under its own prefix, and a re-run of one replaces only that one:
+#
+#   phase_shift_group_*  the control-referenced comparison (per group per day) and
+#                        the phase response measured alongside it (per fly)
+#   phase_shift_fly_*    the per-fly regression around the pulse
+#
+# Tables go through result_tables; parameters and mappings are JSON attrs, because
+# a parameter can be None or a list and a NetCDF attr can be neither.
+
+GROUP_PREFIX = "phase_shift_group_"
+FLY_PREFIX = "phase_shift_fly_"
+
+
+def drop_group_phase_results(ds):
+    """``ds`` without the stored group comparison and phase response."""
+    from clockwork.core.dam_utilities import drop_outputs_with_prefix
+
+    return drop_outputs_with_prefix(ds, (GROUP_PREFIX,))
+
+
+def drop_fly_phase_results(ds):
+    """``ds`` without the stored per-fly regression."""
+    from clockwork.core.dam_utilities import drop_outputs_with_prefix
+
+    return drop_outputs_with_prefix(ds, (FLY_PREFIX,))
+
+
+def _text_map(mapping):
+    return {str(k): (None if v is None else str(v)) for k, v in mapping.items()}
+
+
+def add_group_phase_results(ds, gres, pres=None, *, rhythmic_only=False):
+    """Store a group comparison (``compute_group_phase_difference``) and the phase
+    response computed with it (``compute_phase_response``, or None when it failed)
+    on ``ds``, replacing any earlier ones. :func:`group_phase_results` reads them
+    back as the same two dicts."""
+    from clockwork.core import result_tables as rt
+
+    out = drop_group_phase_results(ds)
+    out = rt.put_table(
+        out, GROUP_PREFIX + "per_day", gres["per_day"],
+        description="Phase difference of each group from its control, per day",
+    )
+    out = rt.put_table(
+        out,
+        GROUP_PREFIX + "peak_times",
+        pd.DataFrame(
+            [
+                {"group": str(g), "day": int(d), "peak_hours": v}
+                for g, days in gres["peak_times"].items()
+                for d, v in days.items()
+            ],
+            columns=["group", "day", "peak_hours"],
+        ),
+        description="Each group's daily peak, hours from its day origin",
+    )
+    groups = list(gres["control_map"])
+    origin = gres.get("origin_day") or {}
+    values = gres.get("group_values") or {}
+    extras = gres.get("group_extras") or {}
+    out = rt.put_table(
+        out,
+        GROUP_PREFIX + "groups",
+        pd.DataFrame(
+            {
+                "group": [str(g) for g in groups],
+                # object, not pandas' string dtype: None here means "no control"
+                # and must come back as None, not NaN.
+                "control_group": pd.Series(
+                    list(_text_map(gres["control_map"]).values()), dtype=object
+                ),
+                "origin_day": pd.Series([origin.get(g) for g in groups], dtype=object),
+                "group_values": [rt.jsonable(values.get(g, {})) for g in groups],
+                "group_extras": [rt.jsonable(extras.get(g, {})) for g in groups],
+            }
+        ),
+        description="Each compared group, its control and its defining values",
+    )
+    control = gres["control_group"]
+    pairs = "; ".join(
+        f"{g}->{c}" for g, c in sorted(gres["control_map"].items()) if c is not None
+    )
+    out.attrs.update(
+        {
+            GROUP_PREFIX + "params": rt.dumps(gres["params"]),
+            # The control as chosen: one group's name, or a per-group pairing.
+            GROUP_PREFIX + "control": rt.dumps(
+                _text_map(control) if isinstance(control, Mapping) else str(control)
+            ),
+            GROUP_PREFIX + "rhythmic_only": int(bool(rhythmic_only)),
+            # Readable summaries, as earlier versions wrote them.
+            "phase_shift_method": "group_peak_vs_control",
+            "phase_shift_control_group": pairs if isinstance(control, Mapping) else str(control),
+            "phase_shift_filter_hours": float(gres["params"]["filter_hours"]),
+        }
+    )
+    if pres is not None:
+        out = rt.put_table(
+            out, GROUP_PREFIX + "response_per_fly", pres["per_fly"],
+            description="Each fly's phase response (control minus fly, hours)",
+        )
+        out = rt.put_table(
+            out, GROUP_PREFIX + "response_dropped", pres["dropped"],
+            description="Flies per group with no phase response",
+        )
+        out.attrs.update(
+            {
+                GROUP_PREFIX + "response_params": rt.dumps(pres["params"]),
+                GROUP_PREFIX + "response_control_map": rt.dumps(_text_map(pres["control_map"])),
+                GROUP_PREFIX + "response_controls": rt.dumps([str(c) for c in pres["controls"]]),
+            }
+        )
+    return out
+
+
+def group_phase_results(ds):
+    """``(gres, pres)`` as stored by :func:`add_group_phase_results`; ``(None, None)``
+    when there is no stored comparison, and ``pres`` None when no response was."""
+    from clockwork.core import result_tables as rt
+
+    per_day = rt.get_table(ds, GROUP_PREFIX + "per_day")
+    if per_day is None:
+        return None, None
+    groups = rt.get_table(ds, GROUP_PREFIX + "groups")
+    peaks = rt.get_table(ds, GROUP_PREFIX + "peak_times")
+    peak_times = {}
+    for g, d, v in zip(peaks["group"], peaks["day"], peaks["peak_hours"]):
+        peak_times.setdefault(g, {})[int(d)] = v
+    gres = {
+        "per_day": per_day,
+        "peak_times": peak_times,
+        "control_group": rt.loads(ds.attrs[GROUP_PREFIX + "control"]),
+        "control_map": dict(zip(groups["group"], groups["control_group"])),
+        "origin_day": dict(zip(groups["group"], groups["origin_day"])),
+        "group_values": dict(zip(groups["group"], groups["group_values"])),
+        "group_extras": dict(zip(groups["group"], groups["group_extras"])),
+        "params": rt.loads(ds.attrs[GROUP_PREFIX + "params"]),
+    }
+    pres = None
+    response = rt.get_table(ds, GROUP_PREFIX + "response_per_fly")
+    if response is not None:
+        pres = {
+            "per_fly": response,
+            "control_map": rt.loads(ds.attrs[GROUP_PREFIX + "response_control_map"]),
+            "controls": rt.loads(ds.attrs[GROUP_PREFIX + "response_controls"]),
+            "dropped": rt.get_table(ds, GROUP_PREFIX + "response_dropped"),
+            "params": rt.loads(ds.attrs[GROUP_PREFIX + "response_params"]),
+        }
+    return gres, pres
+
+
+def add_fly_phase_results(ds, results, *, rhythmic_only=False):
+    """Store a per-fly regression (``compute_phase_shift_analysis``) on ``ds``,
+    replacing any earlier one. :func:`fly_phase_results` reads it back."""
+    from clockwork.core import result_tables as rt
+
+    out = drop_fly_phase_results(ds)
+    out = rt.put_table(
+        out, FLY_PREFIX + "per_fly", results["per_fly"],
+        description="Each fly's phase shift around its pulse",
+    )
+    out = rt.put_table(
+        out,
+        FLY_PREFIX + "markers",
+        pd.DataFrame(
+            [
+                {"fly_id": str(fly), "day_index": int(day), "marker_minute": float(minute)}
+                for fly, days in results["day_markers"].items()
+                for day, minute in days.items()
+            ],
+            columns=["fly_id", "day_index", "marker_minute"],
+        ),
+        description="Each fly's daily phase marker, minutes on the dataset's time axis",
+    )
+    fit_rows = []
+    for fly, segs in results["fits"].items():
+        for seg in ("pre", "post"):
+            fit = segs.get(seg)
+            if fit is not None:
+                fit_rows.append({"fly_id": str(fly), "segment": seg, **fit})
+    out = rt.put_table(
+        out,
+        FLY_PREFIX + "fits",
+        pd.DataFrame(fit_rows, columns=["fly_id", "segment", "slope", "intercept", "r2", "n"]),
+        description="The pre- and post-pulse regression lines (slope = minutes per day)",
+    )
+    out.attrs.update(
+        {
+            FLY_PREFIX + "params": rt.dumps(results["params"]),
+            FLY_PREFIX + "method": str(results["method"]),
+            # Every measured fly, so one with no marker at all still comes back.
+            FLY_PREFIX + "fly_ids": rt.dumps([str(f) for f in results["day_markers"]]),
+            FLY_PREFIX + "rhythmic_only": int(bool(rhythmic_only)),
+            "phase_shift_method": str(results["method"]),
+        }
+    )
+    return out
+
+
+def fly_phase_results(ds):
+    """The per-fly regression stored by :func:`add_fly_phase_results`, as the dict
+    ``compute_phase_shift_analysis`` returned, or None."""
+    from clockwork.core import result_tables as rt
+
+    per_fly = rt.get_table(ds, FLY_PREFIX + "per_fly")
+    if per_fly is None:
+        return None
+    flies = rt.loads(ds.attrs[FLY_PREFIX + "fly_ids"]) or []
+    markers = {fly: {} for fly in flies}
+    m = rt.get_table(ds, FLY_PREFIX + "markers")
+    for fly, day, minute in zip(m["fly_id"], m["day_index"], m["marker_minute"]):
+        markers.setdefault(fly, {})[int(day)] = float(minute)
+    fits = {fly: {"pre": None, "post": None} for fly in flies}
+    for row in rt.get_table(ds, FLY_PREFIX + "fits").to_dict("records"):
+        fits.setdefault(row["fly_id"], {"pre": None, "post": None})[row["segment"]] = {
+            "slope": float(row["slope"]),
+            "intercept": float(row["intercept"]),
+            "r2": float(row["r2"]),
+            "n": int(row["n"]),
+        }
+    return {
+        "per_fly": per_fly,
+        "day_markers": markers,
+        "fits": fits,
+        "method": str(ds.attrs[FLY_PREFIX + "method"]),
+        "params": rt.loads(ds.attrs[FLY_PREFIX + "params"]),
+    }

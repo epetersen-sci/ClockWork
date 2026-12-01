@@ -77,35 +77,29 @@ class TestPhaseSlice:
 
 
 class TestBoutDataframeIsSingleSourceOfTruth:
-    """Item 1: both sleep-bout exports come from raw_bout_dataframe."""
+    """Item 1: every sleep-bout export comes from raw_bout_dataframe.
 
-    def test_export_page_uses_the_shared_builder(self):
+    There is now one: the Sleep bouts workbook (pipeline.workbooks), written by
+    Save & export → Export data and by the button on Sleep & activity alike."""
+
+    def test_the_workbook_uses_the_shared_builder(self):
         from conftest import PKG_ROOT
 
-        src = (PKG_ROOT / "app" / "app_pages" / "export_data.py").read_text(encoding="utf-8")
-        assert "sleep_analysis.raw_bout_dataframe(ds)" in src
-        assert "ds[bout_vars].to_dataframe()" not in src, (
-            "the ad-hoc re-derivation was a strict subset of raw_bout_dataframe "
-            "(no group, no sleep_state) and made the two pages disagree"
+        src = (PKG_ROOT / "pipeline" / "workbooks.py").read_text(encoding="utf-8")
+        assert "sleep_analysis.raw_bout_dataframe(view)" in src
+        assert "to_dataframe()" not in src, (
+            "an ad-hoc re-derivation was a strict subset of raw_bout_dataframe "
+            "(no group, no sleep_state) and made two exports disagree"
         )
 
-    def test_the_two_files_are_named_apart(self):
+    def test_the_page_button_writes_that_workbook(self):
         from conftest import PKG_ROOT
 
-        export = (PKG_ROOT / "app" / "app_pages" / "export_data.py").read_text(encoding="utf-8")
         activity = (PKG_ROOT / "app" / "app_pages" / "sleep_activity.py").read_text(
             encoding="utf-8"
         )
-        assert '"sleep_bouts.csv"' in export
-        # Activity & Sleep ships a workbook now, so the stem is what has to differ;
-        # the extension is appended by save_excel_button.
-        assert '"sleep_bouts_filtered"' in activity
-        assert '"sleep_bouts.csv"' not in activity, (
-            "same filename, different contents: whichever the user opened last won"
-        )
-        assert '"sleep_bouts"' not in activity, (
-            "and the stem alone collides just as badly once .xlsx is appended"
-        )
+        assert '"sleep_bouts",' in activity and "save_workbook_button(" in activity
+        assert "raw_bout_dataframe" not in activity.split("save_workbook_button(")[-1][:400]
 
 
 def test_phase_slice_is_the_only_slicer_the_export_pages_use():

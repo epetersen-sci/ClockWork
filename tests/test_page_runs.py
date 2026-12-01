@@ -101,9 +101,15 @@ def test_sleep_deprivation_runs(app, sleep_ds):
     buttons[0].click()
     at = at.run()
     _ok(at, "the SD run")
-    results = at.session_state["sd_results"]
+    # The result lives on the dataset, not in session state, so it survives a save.
+    from clockwork.core import sleep_deprivation as sd_module
+
+    stored = at.session_state["dataset"]
+    assert "sd_results" not in at.session_state
+    results = sd_module.sd_results(stored)
     assert results["n_baseline_days"] == 1 and results["n_recovery_days"] == 1
-    assert at.session_state["dataset"].attrs["sd_day_number"] == 2
+    assert stored.attrs["sd_day_number"] == 2
+    assert stored.attrs["sd_day_index"] == 1
 
 
 def test_curation_runs_and_hands_on_the_curated_dataset(app, page_ds):
