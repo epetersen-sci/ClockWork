@@ -48,7 +48,7 @@ if "pulse_time" not in ds.coords:
         "This dataset has no light-pulse columns. Phase-shift analysis needs to know "
         "when each fly's light pulse was given.\n\n"
         "Add two columns to your metadata file and reload it on the **Data → Import** "
-        "page (see `metadata_template.csv`):\n\n"
+        "page (see `example_data/metadata_light_pulse.xlsx`):\n\n"
         "- `pulse_datetime` — the pulse's date and time, in the same format as "
         "`start_datetime` (e.g. `1/17/2024 0:00`). Its ZT is worked out from "
         "`start_datetime`, which is ZT0.\n"

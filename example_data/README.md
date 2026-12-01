@@ -1,7 +1,11 @@
 # Example data
 
 Six DAM monitors (`Monitor17.txt` to `Monitor22.txt`, 32 flies each, 192 in
-all) and the `metadata.xlsx` that describes them. The flies were recorded for
+all) and the `metadata.xlsx` that describes them.
+
+`metadata_light_pulse.xlsx` is a separate example of the metadata for a
+light-pulse (phase-shift) experiment. There are no recordings to go with it;
+it's here to copy when you set up your own. The flies were recorded for
 3 days in LD and then 9 days in DD at 25 °C. The files keep about a week of
 extra recording before the window the metadata asks for, and everything after
 it, so that ClockWork's trimming has something to do.
