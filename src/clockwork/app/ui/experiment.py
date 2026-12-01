@@ -99,9 +99,10 @@ def name_control(*, label="Experiment name (optional)", caption=True):
     if caption:
         suffix = dam_utilities.experiment_suffix_for_name(name)
         st.caption(
-            f"Exports go to `Graph Exports{suffix}/` in the working folder."
+            f"Figures go to `Graph Exports{suffix}/` and data to `Data Exports{suffix}/` "
+            "in the working folder."
             if suffix
-            else "Exports go to `Graph Exports/` — name the experiment to keep two "
-            "runs in one working folder apart."
+            else "Figures go to `Graph Exports/` and data to `Data Exports/` — name the "
+            "experiment to keep two runs in one working folder apart."
         )
     return name

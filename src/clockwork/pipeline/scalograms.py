@@ -144,3 +144,104 @@ def save_group_average_scalograms(group_averages, out_dir, ds=None, *, timestamp
         ds.attrs["cwt_group_average_paths"] = json.dumps(saved)
         ds.attrs["cwt_group_average_dir"] = out_dir
     return saved
+
+
+# ---------------------------------------------------------------------------
+# Kept on the dataset (a large component)
+# ---------------------------------------------------------------------------
+#
+# The PNG + CSV files are for looking at; the arrays are kept on the dataset too,
+# so a saved .nc carries the averages it was shown and the Excel export can read
+# them. Each group keeps its latest average; computing a group again replaces it.
+
+SCALOGRAM_PREFIX = "cwt_scalogram_"
+SCALOGRAM_INDEX = SCALOGRAM_PREFIX + "index"
+
+
+def _averaged_ids(master, group, flag):
+    import numpy as np
+
+    labels = np.asarray(master["group"].values).astype(str)
+    keep = labels == str(group)
+    if flag is not None and flag in master.coords:
+        keep &= np.asarray(master[flag].values, dtype=bool)
+    return [str(i) for i in np.asarray(master["id"].values)[keep]]
+
+
+def add_group_average_scalograms(master, group_averages, *, flag=None):
+    """``master`` with each group's averaged scalogram stored on it.
+
+    ``group_averages`` is what :func:`compute_group_average_scalograms` (or the
+    CWT run) returned; ``flag`` the rhythmic call that chose the flies, None for
+    all of them. A group computed before is replaced; other groups are kept.
+    """
+    import pandas as pd
+    import xarray as xr
+
+    from clockwork.core import result_tables as rt
+
+    index = rt.get_table(master, SCALOGRAM_INDEX)
+    rows = [] if index is None else index.to_dict("records")
+    out = master
+    for avg in group_averages:
+        group = str(avg["group"])
+        old = next((r for r in rows if r["group"] == group), None)
+        if old is not None:
+            name = old["name"]
+            rows.remove(old)
+        else:
+            taken = {r["name"] for r in rows}
+            name = next(
+                f"{SCALOGRAM_PREFIX}g{i}" for i in range(len(taken) + 1)
+                if f"{SCALOGRAM_PREFIX}g{i}" not in taken
+            )
+        sub = xr.Dataset(
+            {"mean_power": (("period", "time"), avg["mean_power"])},
+            coords={"period_h": ("period", avg["period_axis"]), "time_h": ("time", avg["time_h"])},
+        )
+        out = rt.put_dataset(out, name, sub, description=f"Group-averaged CWT scalogram: {group}")
+        rows.append(
+            {
+                "group": group,
+                "n_flies": int(avg["n_flies"]),
+                "flies_offered": _averaged_ids(master, group, flag),
+                "flag": "" if flag is None else str(flag),
+                "phase_label": str(avg["phase_label"]),
+                "min_period_hours": float(avg["period_range"][0]),
+                "max_period_hours": float(avg["period_range"][1]),
+                "name": name,
+            }
+        )
+    table = pd.DataFrame(rows)
+    for col in ("group", "flies_offered", "flag", "phase_label", "name"):
+        table[col] = table[col].astype(object)
+    return rt.put_table(out, SCALOGRAM_INDEX, table, description="The stored group-averaged scalograms")
+
+
+def stored_group_average_scalograms(ds):
+    """The stored averages, in the shape :func:`compute_group_average_scalograms`
+    returns them plus ``flag`` and ``flies_offered``; an empty list when none."""
+    from clockwork.core import result_tables as rt
+
+    index = rt.get_table(ds, SCALOGRAM_INDEX)
+    if index is None:
+        return []
+    out = []
+    for row in index.to_dict("records"):
+        sub = rt.get_dataset(ds, row["name"])
+        if sub is None:
+            continue
+        out.append(
+            {
+                "group": row["group"],
+                "n_flies": int(row["n_flies"]),
+                "mean_power": sub["mean_power"].values,
+                "period_axis": sub["period_h"].values,
+                "time_h": sub["time_h"].values,
+                "period_range": (float(row["min_period_hours"]), float(row["max_period_hours"])),
+                "phase_label": row["phase_label"],
+                "flag": row["flag"] or None,
+                "flies_offered": list(row["flies_offered"]),
+            }
+        )
+    return out

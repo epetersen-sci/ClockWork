@@ -538,39 +538,8 @@ def _totals_violins(variable, y_label, key):
                 charts.plotly_chart(fig, width="stretch", theme=None)
     stats_ui.notice(results)
 
-    tbl = _cached_summary_table(
-        dataset_fingerprint(ds),
-        ds,
-        variable,
-        tuple(selected_genotypes) if selected_genotypes else None,
-        tuple(selected_temperatures) if selected_temperatures else None,
-        bin_size,
-        _ds_phase_label,
-        window,
-    )
-    # One workbook rather than two buttons. The group summary and the per-fly rows
-    # it is the mean of are read together, and two CSVs meant choosing twice and
-    # then remembering which file was which.
-    ex.save_excel_button(
-        f"Save {variable.capitalize()} totals (.xlsx)",
-        [
-            ("summary", None if tbl.empty else _summary_frame(tbl, _custom_label)),
-            # Group means only on the EXPORTED copy: the violins above are drawn
-            # from `per_fly` itself, and a Mean row in there would plot as a fly.
-            (
-                "per_fly",
-                ex.with_group_means(per_fly).rename(
-                    columns={plotting.CUSTOM_PERIOD: f"Custom {_custom_label}"}
-                ),
-            ),
-            stats_ui.sheet(results),
-        ],
-        ds,
-        f"{variable}_totals",
-        key=f"dl_{key}_totals",
-        help="The group mean ± SEM per period, the per-fly values behind it, and "
-        "the statistics shown on the figures.",
-    )
+    # The totals, the per-fly values behind them and these tests are saved with
+    # the rest of this variable's data by the workbook button above.
 
 
 if tab_activity.open:
@@ -583,46 +552,21 @@ if tab_activity.open:
             _ds_fp = dataset_fingerprint(ds)
             _daily_pattern("activity", "Daily Activity Pattern", _ds_fp)
 
-            # Workbook of binned data (grouped: mean, SD, n per condition)
-            try:
-                binned_df = _cached_zt_binned(_ds_fp, ds, "activity", bin_size)
-                _id_to_group = dam_utilities.fly_group_map(ds, default="All")
-                binned_df["group"] = binned_df["id"].map(lambda f: _id_to_group.get(f, "All"))
-                # Same builder as the Export page's ZT table: Mean/SD/N per group, in
-                # GraphPad's grouped-table order. This used to sort_index the columns
-                # instead, which gave the alphabetical Mean/N/SD — a different header
-                # row for the same quantity.
-                _pivot = ex.zt_group_summary_table(binned_df, "activity", bin_size)
-                # Per-fly binned time course (long) so other stats can be computed:
-                # one row per fly per ZT bin (ID, Group, zt_bin_minute, zt_hours, activity).
-                _act_pf = binned_df.rename(columns={"id": "ID", "group": "Group"}).copy()
-                _act_pf["zt_hours"] = dam_utilities.zt_bin_to_hours(
-                    _act_pf["zt_bin_minute"], bin_size
-                )
-                _act_pf = (
-                    _act_pf[["ID", "Group", "zt_bin_minute", "zt_hours", "activity"]]
-                    .sort_values(["Group", "ID", "zt_bin_minute"])
-                    .reset_index(drop=True)
-                )
-                ex.save_excel_button(
-                    "Save binned activity (.xlsx)",
-                    [
-                        ("group_summary", _pivot),
-                        (
-                            "per_fly",
-                            ex.per_fly_wide(_act_pf, value_col="activity"),
-                        ),
-                    ],
-                    ds,
-                    "activity_binned",
-                    key="dl_act",
-                    help="Two sheets: group mean ± SD ± N per ZT bin in GraphPad's "
-                    "grouped-table order, and the per-fly time course behind it — one "
-                    "row per fly, one column per ZT bin, with a mean row closing each "
-                    "group.",
-                )
-            except Exception:
-                pass
+            # The Activity workbook: totals, ZT bins, the tests, per fly and per
+            # group. The same builder as Save & export → Export data, on this
+            # page's view (its epoch and its group selection).
+            ex.save_workbook_button(
+                "Save Activity workbook (.xlsx)",
+                ds,
+                "activity",
+                key="dl_act",
+                bin_minutes=bin_size,
+                custom_window=tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW)),
+                help="Daily totals and ZT-binned activity, per fly and as group Mean, SD "
+                "and N, with the statistics on the figures and a Parameters sheet. The "
+                "same workbook as Save & export → Export data, for the flies and epoch "
+                "shown here.",
+            )
 
         st.divider()
 
@@ -654,44 +598,18 @@ if tab_sleep.open:
             _ds_fp_sl = dataset_fingerprint(ds)
             _daily_pattern("sleep", "Daily Sleep Pattern", _ds_fp_sl)
 
-            try:
-                binned_sleep = _cached_zt_binned(_ds_fp_sl, ds, "sleep", bin_size)
-                _id_to_group_sl = dam_utilities.fly_group_map(ds, default="All")
-                binned_sleep["group"] = binned_sleep["id"].map(
-                    lambda f: _id_to_group_sl.get(f, "All")
-                )
-                # Shared builder — see the activity block above.
-                _pivot_sl = ex.zt_group_summary_table(binned_sleep, "sleep", bin_size)
-                # Per-fly binned time course (long) so other stats can be computed:
-                # one row per fly per ZT bin (ID, Group, zt_bin_minute, zt_hours, sleep).
-                _sl_pf = binned_sleep.rename(columns={"id": "ID", "group": "Group"}).copy()
-                _sl_pf["zt_hours"] = dam_utilities.zt_bin_to_hours(
-                    _sl_pf["zt_bin_minute"], bin_size
-                )
-                _sl_pf = (
-                    _sl_pf[["ID", "Group", "zt_bin_minute", "zt_hours", "sleep"]]
-                    .sort_values(["Group", "ID", "zt_bin_minute"])
-                    .reset_index(drop=True)
-                )
-                ex.save_excel_button(
-                    "Save binned sleep (.xlsx)",
-                    [
-                        ("group_summary", _pivot_sl),
-                        (
-                            "per_fly",
-                            ex.per_fly_wide(_sl_pf, value_col="sleep"),
-                        ),
-                    ],
-                    ds,
-                    "sleep_binned",
-                    key="dl_sleep",
-                    help="Two sheets: group mean ± SD ± N per ZT bin in GraphPad's "
-                    "grouped-table order, and the per-fly time course behind it — one "
-                    "row per fly, one column per ZT bin, with a mean row closing each "
-                    "group.",
-                )
-            except Exception:
-                pass
+            ex.save_workbook_button(
+                "Save Sleep workbook (.xlsx)",
+                ds,
+                "sleep",
+                key="dl_sleep",
+                bin_minutes=bin_size,
+                custom_window=tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW)),
+                help="Daily sleep totals and ZT-binned sleep, per fly and as group Mean, "
+                "SD and N, with the statistics on the figures and a Parameters sheet. "
+                "The same workbook as Save & export → Export data, for the flies and "
+                "epoch shown here.",
+            )
 
             st.divider()
 
@@ -749,27 +667,15 @@ if tab_sleep.open:
                             hide_index=True,
                         )
 
-                raw_bout_df = sleep_analysis.raw_bout_dataframe(
-                    ds, selected_genotypes=selected_genotypes, selected_temperatures=selected_temperatures
-                )
-                # Named apart from the Export page's sleep_bouts.csv on purpose. Both
-                # come from raw_bout_dataframe, but this one is filtered to the group
-                # selection in the sidebar while that one is every fly — under one
-                # filename, whichever the user opened last silently won.
-                ex.save_excel_button(
-                    "Save sleep bout data (.xlsx)",
-                    [
-                        ("per_fly_summary", bout_summary_df),
-                        ("bouts", raw_bout_df),
-                        stats_ui.sheet([bout_stats]),
-                    ],
+                ex.save_workbook_button(
+                    "Save Sleep bouts workbook (.xlsx)",
                     ds,
-                    "sleep_bouts_filtered",
+                    "sleep_bouts",
                     key="dl_bouts",
-                    help="One row per fly with its bout-duration summary, every individual "
-                    "bout behind it, and the statistics shown. Named apart from the Export page's "
-                    "sleep_bouts on purpose — this one is filtered to the sidebar group "
-                    "selection and that one is every fly.",
+                    help="Each fly's bout count and durations, every bout, the group "
+                    "Mean, SD and N, the statistics and a Parameters sheet. The same "
+                    "workbook as Save & export → Export data, for the flies and epoch "
+                    "shown here.",
                 )
 
         else:

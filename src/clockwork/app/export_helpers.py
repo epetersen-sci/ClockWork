@@ -30,6 +30,16 @@ builder means they cannot drift again.
 
 import os
 
+# The table shapes moved to pipeline/tables.py, where clockwork run and the Export
+# Data tab use them too; re-exported here for the pages that call them through
+# this module.
+from clockwork.pipeline.tables import (  # noqa: F401
+    ZT_STAT_ORDER,
+    per_fly_wide,
+    with_group_means,
+    zt_group_summary_table,
+)
+
 
 def phase_slice(ds, phase):
     """Physically slice ``ds`` into an ``'LD'`` or ``'DD'`` dataset, using the
@@ -67,58 +77,6 @@ def phase_slice(ds, phase):
     # dtype's own sentinel (-1 for the int8 sleep masks), so they arrive here
     # already int8. Backlog item 16.
     return sliced
-
-
-# Stat order inside each group's column block. GraphPad's grouped-table layout is
-# Mean, SD, N — NOT the alphabetical Mean, N, SD that sorting the pivot's columns
-# would give — so the CSV pastes straight into a Prism grouped table.
-ZT_STAT_ORDER = ("Mean", "SD", "N")
-
-
-def zt_group_summary_table(binned_df, value_col, bin_size, *, group_col="group"):
-    """Group Mean/SD/N per ZT bin, as the wide ``(group, stat)`` table the ZT
-    exports ship.
-
-    ``binned_df`` is the long per-fly frame from the ZT binner: one row per fly
-    per bin, carrying ``zt_bin_minute``, ``group_col`` and ``value_col``. The
-    result is indexed by ``zt_bin_minute``, has a leading ``('zt_hours', '')``
-    column, and orders the rest by group ALPHABETICALLY, then by
-    :data:`ZT_STAT_ORDER` within each group.
-
-    Both the casing and that ordering are load-bearing: a downstream GraphPad
-    template reads columns positionally, so a header row that says ``mean, n,
-    sd`` where the last one said ``Mean, SD, N`` silently pastes the wrong
-    numbers into the wrong columns.
-    """
-    import pandas as pd
-
-    from clockwork.core import dam_utilities
-
-    agg = (
-        binned_df.groupby(["zt_bin_minute", group_col])[value_col]
-        .agg(
-            Mean="mean",
-            SD=lambda x: x.std(ddof=1),
-            N=lambda x: x.notna().sum(),
-        )
-        .reset_index()
-    )
-    pivot = agg.pivot_table(
-        index="zt_bin_minute", columns=group_col, values=list(ZT_STAT_ORDER)
-    )
-    # pivot_table nests (stat, group); the export wants (group, stat), so flip the
-    # tuples before reindexing onto the explicit order.
-    pivot.columns = pd.MultiIndex.from_tuples(
-        [(grp, stat) for stat, grp in pivot.columns], names=["group", "stat"]
-    )
-    pivot = pivot.reindex(
-        columns=pd.MultiIndex.from_tuples(
-            [(g, s) for g in sorted(agg[group_col].unique()) for s in ZT_STAT_ORDER],
-            names=["group", "stat"],
-        )
-    )
-    pivot.insert(0, ("zt_hours", ""), dam_utilities.zt_bin_to_hours(pivot.index, bin_size))
-    return pivot
 
 
 def _export_dir(ds, subfolder=None):
@@ -241,24 +199,12 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _write_workbook(target, sheets):
-    """Write ``(sheet_name, df)`` pairs to ``target``, a path or a binary buffer."""
-    import pandas as pd
+    """Write ``(sheet_name, df)`` pairs to ``target``, a path or a binary buffer —
+    :func:`clockwork.pipeline.workbooks.write_workbook`, the one writer every
+    export uses."""
+    from clockwork.pipeline.workbooks import write_workbook
 
-    with pd.ExcelWriter(target, engine="openpyxl") as xl:
-        for name, df in sheets:
-            # Keep the index when it carries something. A ZT table is indexed by
-            # the bin and has (group, stat) MultiIndex columns — pandas REFUSES
-            # index=False for those outright — while a per-fly table is a plain
-            # RangeIndex whose numbers are noise in a spreadsheet.
-            keep_index = (
-                isinstance(df.columns, pd.MultiIndex)
-                or isinstance(df.index, pd.MultiIndex)
-                or df.index.name is not None
-            )
-            # Excel's own limit, which openpyxl raises on rather than trimming.
-            # Callers here pass short names, so this is a guard against a crash,
-            # not a naming policy.
-            df.to_excel(xl, sheet_name=str(name)[:31], index=keep_index)
+    write_workbook(target, sheets)
 
 
 def excel_bytes(sheets):
@@ -365,54 +311,57 @@ def save_group_average_scalograms(group_averages, out_dir, ds=None):
     return _save(group_averages, out_dir, ds=ds)
 
 
-def with_group_means(df, *, group_col="Group", id_col="ID", label="Mean"):
-    """One ``Mean`` row after each group's block, so the sheet reads by eye.
+def save_workbook_button(
+    label, ds, analysis, key, *, bin_minutes=30, custom_window=None, other_epoch=False, help=None
+):
+    """Save one analysis's workbook — the one Save & export → Export data writes —
+    from this page's view of the data.
 
-    A per-fly sheet is a wall of numbers with no landmark in it. A mean row
-    closes each genotype's section and answers the first question anyone asks of
-    the block above it, without opening a second file to find out.
-
-    The label goes in ``id_col`` rather than in a column of its own, so the sheet
-    still loads as a table: a reader filtering ``ID != "Mean"`` gets exactly the
-    flies back. Non-numeric columns are left blank on the mean row rather than
-    carrying the first fly's value, which would read as data.
+    The page's shortcut and the central export are the same builder
+    (:func:`clockwork.pipeline.workbooks.build_workbook`), so they cannot offer
+    different tables. ``ds`` is the page's view: its group selection, and its
+    lighting epoch when the page shows one, which the file name then carries.
+    Written into ``Data Exports<experiment>/`` in the working folder.
     """
-    import pandas as pd
+    import streamlit as st
 
-    if df is None or df.empty or group_col not in df.columns:
-        return df
-    numeric = [c for c in df.columns if c not in (group_col, id_col)]
-    blocks = []
-    for grp, block in df.groupby(group_col, sort=True):
-        blocks.append(block)
-        row = {group_col: grp, id_col: label}
-        for c in numeric:
-            vals = pd.to_numeric(block[c], errors="coerce")
-            row[c] = vals.mean() if vals.notna().any() else ""
-        blocks.append(pd.DataFrame([row], columns=df.columns))
-    return pd.concat(blocks, ignore_index=True)
+    from clockwork.app.data_export_view import export_folder
+    from clockwork.core.dataset_meta import PHASE_DD, PHASE_LD, dataset_phase
+    from clockwork.pipeline import workbooks
+
+    reason = workbooks.availability(ds).get(analysis)
+    if st.button(label, key=key, help=help or reason, disabled=reason is not None):
+        try:
+            folder = export_folder(ds)
+            os.makedirs(folder, exist_ok=True)
+            name = workbooks.workbook_filename(ds, analysis)
+            epoch = dataset_phase(ds)
+            if epoch in (PHASE_LD, PHASE_DD) and analysis in ("activity", "sleep", "sleep_bouts", "sleep_states"):
+                name = name.replace(".xlsx", f"_{epoch}.xlsx")
+            path = os.path.join(folder, name)
+            sheets = workbooks.build_workbook(
+                ds,
+                analysis,
+                workbooks.ExportOptions(
+                    bin_minutes=int(bin_minutes), custom_window=custom_window, other_epoch=other_epoch
+                ),
+            )
+            workbooks.write_workbook(path, sheets)
+            _remember(key, f"Saved {len(sheets)} sheet(s) to `{path}`")
+        except Exception as e:
+            st.error(f"Excel export failed: {e}")
+            return None
+    _show_remembered(key)
+    return None
 
 
-def per_fly_wide(long_df, *, value_col, bin_col="zt_hours", id_col="ID", group_col="Group"):
-    """A long per-fly time course as ONE ROW PER FLY, one column per bin.
+def only_groups(ds, groups):
+    """``ds`` narrowed to the flies of ``groups`` (all of them when ``groups`` is
+    empty or the dataset has no ``group``): the selection a page shows, for its
+    save button."""
+    import numpy as np
 
-    The long form — a row per fly per ZT bin — is the right shape for a stats
-    package and the wrong one for a person: a 36-fly recording at 30-minute bins
-    is 1,728 rows in a single column of numbers, and reading one fly's day means
-    scrolling past every other fly's.
-
-    Wide, with a mean row closing each group (see :func:`with_group_means`), is
-    the shape you can actually look at. The long form is not lost — it is what
-    the group summary sheet beside it is built from.
-    """
-
-    if long_df is None or long_df.empty:
-        return long_df
-    wide = long_df.pivot_table(
-        index=[group_col, id_col], columns=bin_col, values=value_col, aggfunc="mean"
-    )
-    # ZT-labelled headers: a bare 7.5 in a header row is not obviously an hour.
-    wide.columns = [f"ZT{c:g}" if isinstance(c, (int, float)) else str(c) for c in wide.columns]
-    wide = wide.reset_index()
-    wide.columns.name = None
-    return with_group_means(wide, group_col=group_col, id_col=id_col)
+    if not groups or "group" not in ds.coords:
+        return ds
+    keep = np.isin(np.asarray(ds["group"].values).astype(str), [str(g) for g in groups])
+    return ds.isel(id=np.flatnonzero(keep)) if keep.any() else ds

@@ -15,7 +15,7 @@ import streamlit as st
 from clockwork.app import export_helpers as ex
 from clockwork.app.ui import charts, facet_panels
 from clockwork.app.ui.filters import resolve_group_coord
-from clockwork.core import facets, plotting
+from clockwork.core import facets, large_components, plotting
 from clockwork.core.dataset_meta import dataset_fingerprint
 
 
@@ -167,7 +167,14 @@ def render(ctx):
             elif "mesa_periodogram" in ds.data_vars:
                 var = "mesa_periodogram"
         if var not in ds.data_vars or axis_name not in ds.coords:
-            st.info(f"No {title} periodogram stored yet — run it on the **Analysis** tab.")
+            if large_components.was_omitted(ds, "spectra"):
+                st.info(
+                    f"This dataset was saved without its spectra (**Save large "
+                    f"components** was off), so there is no {title} curve to draw. "
+                    "Re-run it on the **Analysis** tab to see it."
+                )
+            else:
+                st.info(f"No {title} periodogram stored yet — run it on the **Analysis** tab.")
             st.divider()
             continue
         any_run = True
@@ -203,15 +210,19 @@ def render(ctx):
             # theme=None: the figure's own styling (black text, transparent bg)
             # drives both the on-screen chart and its PNG export.
             charts.plotly_chart(fig, width="stretch", theme=None)
-            if spec_df is not None and not spec_df.empty:
-                ex.save_excel_button(
-                    f"Save {title} group-average to working folder",
-                    [("group_average", spec_df)],
-                    ds,
-                    f"periodogram_{key}_group_average",
-                    key=f"dl_pg_{key}",
-                )
         st.divider()
 
     if not any_run:
         st.warning("No period method has been run yet — run one on the **Analysis** tab.")
+    else:
+        # Every method's curves, per fly and as the group averages drawn above —
+        # the same workbook as Save & export → Export data, for these groups.
+        ex.save_workbook_button(
+            "Save Periodograms workbook (.xlsx)",
+            ex.only_groups(ds, selected_groups),
+            "spectra",
+            key="dl_pg_all",
+            help="Each fly's stored spectrum and autocorrelation curve, and the group "
+            "averages shown here (power curves normalised to each fly's peak), with a "
+            "Parameters sheet.",
+        )

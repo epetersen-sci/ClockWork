@@ -422,16 +422,13 @@ class TestSleepStatesPage:
 
 class TestSleepDeprivationPage:
     @pytest.fixture
-    def sd_results(self, unsplit_ds):
+    def sd_ds(self, unsplit_ds):
         from clockwork.core import sleep_deprivation as sd_module
 
-        return sd_module.compute_sd_analysis(unsplit_ds, 720, 360, 1, bin_size_minutes=30, phase="LD")
+        return sd_module.add_sd_results(unsplit_ds, 720, 360, 1, bin_size_minutes=30, phase="LD")
 
-    def test_one_figure_per_panel(self, app, unsplit_ds, sd_results):
-        at = app(
-            ds=unsplit_ds, page="sleep_deprivation", sd_results=sd_results,
-            facet_compare="temperature",
-        )
+    def test_one_figure_per_panel(self, app, sd_ds):
+        at = app(ds=sd_ds, page="sleep_deprivation", facet_compare="temperature")
         assert not at.exception, at.exception
         charts = _panel_charts(at)
         assert ("ctrl", "Baseline vs recovery") in charts
@@ -445,8 +442,8 @@ class TestSleepDeprivationPage:
         names = {t.get("name") for t in fig["data"] if t.get("name")}
         assert "25C — Baseline" in names and "29C — Baseline" in names
 
-    def test_default_is_unchanged(self, app, unsplit_ds, sd_results):
-        at = app(ds=unsplit_ds, page="sleep_deprivation", sd_results=sd_results)
+    def test_default_is_unchanged(self, app, sd_ds):
+        at = app(ds=sd_ds, page="sleep_deprivation")
         assert not at.exception, at.exception
         names = {
             t.get("name") for e in at.get("plotly_chart") for t in json.loads(e.proto.spec)["data"]

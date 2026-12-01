@@ -567,3 +567,65 @@ class TestExportSettingsTab:
         assert saved, "the settings file was not written"
         back = load_config(saved[0])
         assert back.config.analyses == config_from_dataset(ds)[0].analyses
+
+
+# ---------------------------------------------------------------------------
+# Workbooks and the large components from a run
+# ---------------------------------------------------------------------------
+
+
+@requires_example_data
+class TestRunWorkbooks:
+    def test_a_run_writes_every_workbook_but_the_large_ones(self, ran):
+        from clockwork.pipeline import workbooks
+
+        _, out, _ = ran
+        names = {p.name for p in out.workbooks}
+        assert all(p.parent == out.out_dir / "workbooks" and p.is_file() for p in out.workbooks)
+        assert any(n.startswith("Period") for n in names) and any(n.startswith("Sleep_") for n in names)
+        # Group scalograms were computed, but they are large: only on request.
+        assert not any(n.startswith("CWT") and "scalogram" in n for n in names)
+        ds = pipeline.load_netcdf(out.dataset)
+        assert workbooks.availability(ds)["scalograms"] is None
+
+    def test_zip_output_and_a_slim_dataset(self, raw, tmp_path):
+        from clockwork.core import large_components
+
+        cfg = _write(
+            tmp_path / "z.yaml",
+            _minimal(
+                raw,
+                analyses={"period": {"methods": {"autocorrelation": {}}}},
+                outputs={
+                    "workbooks": ["period", "spectra"],
+                    "workbook_output": "zip",
+                    "workbook_data": "group",
+                    "large_components": False,
+                    "qc_report": False,
+                    "tables": [],
+                },
+            ),
+        )
+        out = run_experiment(load_config(cfg))
+        assert [p.name for p in out.workbooks] == ["workbooks.zip"]
+        assert not (out.out_dir / "workbooks").exists()
+        import zipfile
+
+        with zipfile.ZipFile(out.workbooks[0]) as zf:
+            assert sorted(n.split("/")[-1].split("_")[0] for n in zf.namelist()) == ["Period", "Periodograms"]
+        ds = pipeline.load_netcdf(out.dataset)
+        assert "ac_correlogram" not in ds and "ac_period" in ds
+        assert large_components.omitted(ds) == ["spectra"]
+
+    def test_an_unknown_workbook_is_an_error(self, raw, tmp_path):
+        cfg = _write(tmp_path / "bad.yaml", _minimal(raw, outputs={"workbooks": ["nope"]}))
+        with pytest.raises(Exception, match="outputs.workbooks"):
+            load_config(cfg)
+
+    def test_the_config_names_every_workbook(self):
+        import typing
+
+        from clockwork.pipeline import workbooks
+        from clockwork.pipeline.experiment import WorkbookName
+
+        assert set(typing.get_args(WorkbookName)) == set(workbooks.BY_KEY)

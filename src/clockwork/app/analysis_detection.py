@@ -4,6 +4,8 @@ Utility module to detect completed analyses from xarray Dataset variable names.
 
 import xarray as xr
 
+from clockwork.core.result_tables import table_names
+
 
 def detect_analyses(ds: xr.Dataset) -> dict:
     """
@@ -30,12 +32,14 @@ def detect_analyses(ds: xr.Dataset) -> dict:
         "lomb_scargle": any(v.startswith("ls_") for v in var_names),
         "autocorrelation": any(v.startswith("ac_") for v in var_names),
         "hmm": any(v.startswith("hmm_") for v in var_names),
-        # SD records its parameters in ds.attrs (sd_day_number, sd_start_zt_minutes,
-        # …), NOT as a data_var — so detect completion from the attrs, not var_names.
-        "sleep_deprivation": any(str(k).startswith("sd_") for k in ds.attrs),
-        # Phase shift also records only its parameters in attrs (same reasoning as SD).
-        "phase_shift": any(str(k).startswith("phase_shift_") for k in ds.attrs),
+        # SD stores its per-fly result (sleep_deprivation.add_sd_results). A dataset
+        # saved before that carries only the sd_* parameters, and no result to show.
+        "sleep_deprivation": "sd_baseline_sleep" in var_names,
+        # Phase shift stores its results as tables (phase_shift.add_group_phase_results
+        # / add_fly_phase_results). An older dataset has only the parameters.
+        "phase_shift": bool(table_names(ds, "phase_shift_")),
         "sleep_states": "sleep_long" in var_names,
+        "sleep_ultradian": bool(table_names(ds, "sleep_ultradian_per_fly")),
     }
 
 
@@ -68,6 +72,7 @@ def format_status_summary(analyses: dict) -> str:
         "sleep_deprivation": "Sleep Deprivation",
         "phase_shift": "Phase Shift (light pulse)",
         "sleep_states": "Sleep State Classification",
+        "sleep_ultradian": "Ultradian rhythmicity (sleep states)",
     }
 
     lines = []

@@ -737,20 +737,6 @@ with _tab_setup:
         with st.spinner("Comparing each group's daily peak time to the control..."):
             try:
                 gres = ps_module.compute_group_phase_difference(ds_pulse, **params)
-                st.session_state.phase_shift_group_results = gres
-                ds.attrs["phase_shift_method"] = "group_peak_vs_control"
-                # attrs must survive a netCDF round-trip, so a per-group mapping is
-                # recorded as text rather than as a dict.
-                ds.attrs["phase_shift_control_group"] = (
-                    "; ".join(
-                        f"{g}->{c}"
-                        for g, c in sorted(gres["control_map"].items())
-                        if c is not None
-                    )
-                    if isinstance(control_group, dict)
-                    else str(control_group)
-                )
-                ds.attrs["phase_shift_filter_hours"] = float(filter_hours)
             except Exception as exc:
                 st.error(f"Error: {exc}")
                 st.stop()
@@ -797,8 +783,12 @@ with _tab_setup:
             )
         finally:
             _bar.empty()
-        st.session_state.phase_shift_response = pres
-
+        # Both results are stored ON the master dataset (ARCHITECTURE rules 5 and
+        # 11), replacing the previous comparison, so they survive a .nc reload and
+        # the exports can read them.
+        ds = ps_module.add_group_phase_results(
+            st.session_state.dataset, gres, pres, rhythmic_only=bool(rhythmic_only and _has_ac)
+        )
         st.session_state.dataset = ds
         status.refresh(ds)
         st.success(
@@ -817,11 +807,11 @@ if _tab_results.open:
         # Section 3: Run (control-referenced group comparison)
         # ============================================================
         if reference == "control":
-            if "phase_shift_group_results" not in st.session_state:
+            gres, _stored_response = ps_module.group_phase_results(ds)
+            if gres is None:
                 st.info("Pick the control group above and click **Run** to compare.")
                 st.stop()
 
-            gres = st.session_state.phase_shift_group_results
             per_day = gres["per_day"]
             control_map = gres.get("control_map") or {}
             single_control = gres["control_group"] if isinstance(gres["control_group"], str) else None
@@ -841,7 +831,7 @@ if _tab_results.open:
                 # per-fly violins below and nothing else.
                 _facet_spec, _facet_table = facet_panels.facet_controls(ds_pulse)
                 with _tab_prc:
-                    _pres = st.session_state.get("phase_shift_response")
+                    _pres = _stored_response
                     if not _pres:
                         st.info(
                             "No phase response computed yet — re-run the comparison on the "
@@ -1143,37 +1133,17 @@ if _tab_results.open:
                                     "they are absent from both figures."
                                 )
 
-                            def _prc_sheets():
-                                """Built on the click, not on every rerun — the summary is a
-                                groupby over every fly."""
-                                return [
-                                    ("per_fly", _treated),
-                                    (
-                                        "summary",
-                                        ps_module.summarize_phase_response(
-                                            _treated, by=("zt", *_series_prc)
-                                        ),
-                                    ),
-                                    ("controls_per_fly", _pf[_pf["group"].isin(_ctrls)]),
-                                    ("left_out", _drop_treated),
-                                    stats_ui.sheet(_prc_stats),
-                                    (
-                                        "params",
-                                        pd.DataFrame(
-                                            [{"parameter": k, "value": str(v)} for k, v in _rp.items()]
-                                        ),
-                                    ),
-                                ]
-
-                            export_helpers.save_excel_button(
-                                "Save the phase response (.xlsx)",
-                                _prc_sheets,
-                                ds,
-                                "phase_response",
+                            # The Phase shift workbook — the same builder as Save & export → Export
+                            # data: both analyses run on this page, per fly and per group, with the tests
+                            # and a Parameters sheet holding every setting.
+                            export_helpers.save_workbook_button(
+                                "Save Phase shift workbook (.xlsx)",
+                                st.session_state.dataset,
+                                "phase_shift",
                                 key="ps_prc_xlsx",
-                                help="Every fly's own response, the group means behind the "
-                                "curve, the control flies the responses are measured against, "
-                                "and what was left out.",
+                                help="The group comparison by day (with a day x group grid and the controls), "
+                                "each fly's phase response, the per-fly regression and its daily markers, the "
+                                "statistics and a Parameters sheet.",
                             )
 
             if _tab_over_time.open:
@@ -1605,92 +1575,17 @@ if _tab_results.open:
                             # the one every other sheet, page and figure uses.
                             st.dataframe(per_day, width="stretch")
 
-                            def _phase_workbook_sheets():
-                                """The sheets of the per-day workbook.
-
-                                Passed to save_excel_button as a CALLABLE, so it runs on the click rather
-                                than on every rerun — it pivots a matrix, which is real work to do
-                                for a button nobody has pressed.
-                                """
-                                _plotted = st.session_state.get("_ps_plotted_groups") or []
-                                _ycol = st.session_state.get("_ps_y_col", "phase_difference_hours")
-
-                                sheets = [("per_day", per_day)]
-                                if _plotted:
-                                    sub = per_day[per_day["group"].isin(_plotted)].copy()
-                                    sheets.append(("per_day_plotted", sub))
-                                    # A day-by-group grid: the layout to read a shift off by eye, and the
-                                    # one that pastes straight into a figure or a stats package.
-                                    if not sub.empty:
-                                        _mat = sub.copy()
-                                        sheets.append((
-                                            "matrix",
-                                            _mat.pivot_table(
-                                                index="day_index", columns="group", values=_ycol, aggfunc="mean"
-                                            ).reset_index(),
-                                        ))
-                                sheets.append((
-                                    "controls",
-                                    pd.DataFrame(
-                                        [
-                                            {
-                                                "group": g,
-                                                "compared against": c or "— none —",
-                                                "group_id": g,
-                                                "control_group_id": c or "",
-                                            }
-                                            for g, c in sorted(control_map.items())
-                                        ]
-                                    ),
-                                ))
-                                sheets.append((
-                                    "parameters",
-                                    pd.DataFrame(
-                                        [{"parameter": k, "value": str(v)} for k, v in sorted(gres["params"].items())]
-                                    ),
-                                ))
-                                _sign_txt = (
-                                    "control minus pulsed (a delay reads negative, an advance positive)"
-                                )
-                                sheets.append((
-                                    "notes",
-                                    pd.DataFrame(
-                                        [
-                                            {
-                                                "field": "value column",
-                                                "value": st.session_state.get("_ps_y_title", _ycol),
-                                            },
-                                            {"field": "difference", "value": _sign_txt},
-                                            {"field": "day origin", "value": str(gres["params"].get("day_origin"))},
-                                            {
-                                                "field": "baseline day",
-                                                "value": str(gres["params"].get("baseline_day")),
-                                            },
-                                            {
-                                                "field": "filter_edge rows",
-                                                "value": "each group's first and last recorded day; the "
-                                                "smoothing filter pads the ends, so those peak positions are "
-                                                "not well determined",
-                                            },
-                                            {
-                                                "field": "groups plotted",
-                                                "value": ", ".join(_plotted)
-                                                if _plotted
-                                                else "(figures not built yet)",
-                                            },
-                                        ]
-                                    ),
-                                ))
-                                return sheets
-
-                            export_helpers.save_excel_button(
-                                "Save workbook to working folder (.xlsx)",
-                                _phase_workbook_sheets,
-                                ds,
-                                "phase_difference_per_day.xlsx",
+                            # The Phase shift workbook — the same builder as Save & export → Export
+                            # data: both analyses run on this page, per fly and per group, with the tests
+                            # and a Parameters sheet holding every setting.
+                            export_helpers.save_workbook_button(
+                                "Save Phase shift workbook (.xlsx)",
+                                st.session_state.dataset,
+                                "phase_shift",
                                 key="ps_xlsx",
-                                help="per_day (every group), per_day_plotted (only what the figures show), "
-                                "matrix (day x group grid), controls, parameters, notes.",
+                                help="The group comparison by day (with a day x group grid and the controls), "
+                                "each fly's phase response, the per-fly regression and its daily markers, the "
+                                "statistics and a Parameters sheet.",
                             )
                             st.markdown("**Reference used**")
                             st.dataframe(
@@ -1772,19 +1667,14 @@ if _tab_results.open:
                 with st.spinner(f"Measuring phase shifts for {n_total} flies..."):
                     try:
                         results = ps_module.compute_phase_shift_analysis(ds_pulse, **params)
-                        st.session_state.phase_shift_results = results
-
-                        # Record the parameters (scalars only) so the run is reproducible and the
-                        # sidebar can report the analysis as done. Results themselves stay in
-                        # session state — same convention as the Sleep Deprivation page.
-                        for key, value in results["params"].items():
-                            if value is None:
-                                continue
-                            ds.attrs[f"phase_shift_{key}"] = int(value) if isinstance(value, bool) else value
-                        ds.attrs["phase_shift_method"] = results["method"]
+                        # Stored ON the master dataset, with every parameter, so the
+                        # result survives a .nc reload and the exports can read it.
+                        ds = ps_module.add_fly_phase_results(
+                            st.session_state.dataset,
+                            results,
+                            rhythmic_only=bool(rhythmic_only and _has_ac),
+                        )
                         st.session_state.dataset = ds
-                        # Phase shift records its results in attrs, not data_vars — re-detect
-                        # so the home page's status grid reflects the run.
                         status.refresh(ds)
 
                         n_ok = int((results["per_fly"]["status"] == "ok").sum())
@@ -1797,11 +1687,11 @@ if _tab_results.open:
             # ============================================================
             # Section 5: Results
             # ============================================================
-            if "phase_shift_results" not in st.session_state:
+            results = ps_module.fly_phase_results(ds)
+            if results is None:
                 st.info("Set the method above and click **Run** to analyse the whole cohort.")
                 st.stop()
 
-            results = st.session_state.phase_shift_results
             per_fly = results["per_fly"]
 
             st.subheader("Results")
@@ -1936,28 +1826,17 @@ if _tab_results.open:
 
             if tab_export.open:
                 with tab_export:
-                    st.download_button(
-                        "Download per-fly phase shifts (.xlsx)",
-                        export_helpers.excel_bytes(
-                            [("per_fly", per_fly), stats_ui.sheet([_shift_stats])]
-                        ),
-                        file_name=f"phase_shift_{results['method']}_per_fly.xlsx",
-                        mime=export_helpers.XLSX_MIME,
+                    # The Phase shift workbook — the same builder as Save & export → Export
+                    # data: both analyses run on this page, per fly and per group, with the tests
+                    # and a Parameters sheet holding every setting.
+                    export_helpers.save_workbook_button(
+                        "Save Phase shift workbook (.xlsx)",
+                        st.session_state.dataset,
+                        "phase_shift",
+                        key="ps_fly_xlsx",
+                        help="The group comparison by day (with a day x group grid and the controls), "
+                        "each fly's phase response, the per-fly regression and its daily markers, the "
+                        "statistics and a Parameters sheet.",
                     )
 
-                    marker_rows = [
-                        {"fly_id": fly, "day_index": day, "marker_minute": minute}
-                        for fly, markers in results["day_markers"].items()
-                        for day, minute in sorted(markers.items())
-                    ]
-                    if marker_rows:
-                        markers_df = pd.DataFrame(marker_rows)
-                        st.download_button(
-                            "Download daily phase markers (.xlsx)",
-                            export_helpers.excel_bytes([("daily_markers", markers_df)]),
-                            file_name=f"phase_shift_{results['method']}_daily_markers.xlsx",
-                            mime=export_helpers.XLSX_MIME,
-                            help="The per-day marker times the fits were built from — useful for checking "
-                            "a suspicious result.",
-                        )
 
