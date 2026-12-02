@@ -49,7 +49,7 @@ conda activate clockwork
 Install ClockWork:
 
 ```
-pip install https://github.com/epetersen-sci/ClockWork/archive/refs/heads/main.zip
+pip install clockwork-sci
 ```
 
 Check the installation:
@@ -75,16 +75,10 @@ Switch to the ClockWork environment:
 conda activate clockwork
 ```
 
-Remove the installed version:
+Install the latest release:
 
 ```
-pip uninstall -y clockwork-sci
-```
-
-Install the latest version:
-
-```
-pip install https://github.com/epetersen-sci/ClockWork/archive/refs/heads/main.zip
+pip install --upgrade clockwork-sci
 ```
 
 Data, metadata files and saved `.nc` files are not affected by an update.
