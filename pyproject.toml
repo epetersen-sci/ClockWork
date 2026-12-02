@@ -29,6 +29,8 @@ authors = [{ name = "Nicholas Petersen" }]
 # below were verified on 3.11. (The code itself parses as 3.10.)
 requires-python = ">=3.11"
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -105,6 +107,8 @@ clockwork = "clockwork.cli:main"
 
 [project.urls]
 Repository = "https://github.com/epetersen-sci/ClockWork"
+Issues = "https://github.com/epetersen-sci/ClockWork/issues"
+Releases = "https://github.com/epetersen-sci/ClockWork/releases"
 
 [tool.setuptools_scm]
 # Defaults otherwise: tags look like v0.2.0. A GitHub "Download ZIP" has no .git,
