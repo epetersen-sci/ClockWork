@@ -120,7 +120,7 @@ HINTS = {
     REASON_METADATA_UNREADABLE: "Save the metadata as .csv or .xlsx and try again.",
     REASON_METADATA_MISSING_COLUMNS: (
         "See 'Metadata file format' on the import page, or start from "
-        "metadata_template.csv in the repository root."
+        "example_data/metadata.xlsx in the repository."
     ),
     REASON_METADATA_BAD_DATETIME: (
         "Use a format pandas can parse, e.g. '2024-01-15 09:00:00'. A blank cell "

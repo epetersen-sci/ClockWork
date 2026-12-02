@@ -645,7 +645,7 @@ def pulse_zt_hours(ds):
         raise ValueError(
             "This dataset has no light-pulse columns. Add 'pulse_datetime' (the pulse's "
             "date and time, in the same format as start_datetime) and 'pulse_duration' "
-            "(minutes) to the metadata (see metadata_template.csv) and reload it."
+            "(minutes) to the metadata (see example_data/metadata_light_pulse.xlsx) and reload it."
         )
     return np.array([_parse_zt_hour(v) for v in np.asarray(ds["pulse_time"].values)], dtype="float64")
 
@@ -1784,7 +1784,7 @@ def _derive_pulse_minute(ds):
             "Cannot derive 'pulse_minute': dataset has no light-pulse columns. Add "
             "'pulse_datetime' (the pulse's date and time, in the same format as "
             "start_datetime) and 'pulse_duration' to the metadata (see "
-            "metadata_template.csv) and reload the dataset."
+            "example_data/metadata_light_pulse.xlsx) and reload the dataset."
         )
     if ds.attrs.get("time_is_relative_minutes", 0) != 1:
         raise ValueError(

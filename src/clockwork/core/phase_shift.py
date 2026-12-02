@@ -574,7 +574,7 @@ def compute_phase_shift_analysis(
 
     Requires the ``pulse_time`` metadata column — a ZT hour such as ``ZT15`` — plus
     ``first_DD_day``, which anchors that ZT to the last entrained day (see
-    ``metadata_template.csv``). Flies whose pulse time is blank — an unpulsed
+    ``example_data/metadata_light_pulse.xlsx``). Flies whose pulse time is blank — an unpulsed
     control cohort — are reported with status ``'no_pulse'`` rather than dropped,
     so the cohort accounting stays complete.
 

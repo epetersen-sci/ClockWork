@@ -49,3 +49,15 @@ scratch_*.xlsx
 *.egg-info/
 build/
 dist/
+
+# Research reports and their notes from Claude research sessions; kept local.
+/reports/
+/research_notes/
+
+# Internal notes, kept local rather than published. docs/images stays tracked
+# because the README shows those figures.
+/ARCHITECTURE.md
+/BACKLOG.md
+/CHANGELOG.md
+/docs/*
+!/docs/images/
