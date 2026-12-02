@@ -170,7 +170,15 @@ with _tab_setup:
         "Unpulsed control group (per day)": "control",
         "Each fly's own pre-pulse rhythm": "self",
     }
-    reference_label = st.radio(
+    # The per-fly reference ("self": compute_phase_shift_analysis) is hidden until it
+    # has been validated against known shifts; its accuracy figures had no test
+    # behind them. Every "self" branch below is left in place, so turning this back
+    # on is all it takes to restore the option.
+    PER_FLY_REFERENCE_ENABLED = False
+    if not PER_FLY_REFERENCE_ENABLED:
+        REFERENCE_LABELS = {k: v for k, v in REFERENCE_LABELS.items() if v != "self"}
+
+    reference_label = next(iter(REFERENCE_LABELS)) if len(REFERENCE_LABELS) == 1 else st.radio(
         "Compare the post-pulse phase against what?",
         list(REFERENCE_LABELS.keys()),
         # The control-referenced comparison is the lab's peakphaseplot.m workflow and
@@ -188,7 +196,7 @@ with _tab_setup:
 
     if reference == "control":
         st.caption("Each group's daily peak time minus its unpulsed control's on the same day.")
-        if _pre_pulse_days < int(DEFAULT_PHASE_SHIFT_MIN_PRE_DAYS):
+        if PER_FLY_REFERENCE_ENABLED and _pre_pulse_days < int(DEFAULT_PHASE_SHIFT_MIN_PRE_DAYS):
             st.info(
                 f"This protocol leaves only **{_pre_pulse_days}** full day(s) before the pulse, "
                 "which is too few to fit each fly's own pre-pulse rhythm — so the control-group "
