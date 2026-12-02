@@ -1,0 +1,11 @@
+# The source distribution (sdist) that PyPI and conda-forge build from.
+# setuptools-scm adds every file git tracks; keep it to what it held before:
+# the package, its tests, README, LICENSE and pyproject.toml. The example data
+# (18 MB), docs images, CI scripts and dev tools stay in the repository only.
+prune example_data
+prune docs
+prune tools
+prune ci
+prune .github
+prune .streamlit
+exclude .gitattributes .gitignore .git_archival.txt CONTRIBUTING.md

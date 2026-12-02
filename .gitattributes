@@ -14,3 +14,7 @@
 *.exe binary
 *.dll binary
 *.pdf binary
+
+# setuptools-scm: git archive (and so GitHub's "Download ZIP") fills in the
+# commit and tag here, so an install from a zip still knows its version.
+.git_archival.txt export-subst
