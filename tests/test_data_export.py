@@ -87,9 +87,9 @@ def test_the_tab_greys_out_what_has_not_run(app, sleep_ds, tmp_path):
     assert not at.exception, at.exception
     boxes = {c.label: c for c in at.checkbox if c.key and c.key.startswith("data_export_")}
     assert boxes["Sleep"].value is True and not boxes["Sleep"].disabled
-    assert boxes["HMM"].disabled and boxes["HMM"].value is False
+    assert boxes["Sleep deprivation"].disabled and boxes["Sleep deprivation"].value is False
     assert boxes["CWT over time"].disabled  # not run here
-    assert any("The HMM has not been run" in c.value for c in at.caption)
+    assert any("Sleep deprivation has not been run" in c.value for c in at.caption)
     assert [t.label for t in at.tabs][:3] == ["Save session (.nc)", "Export data", "Settings (.yaml)"]
 
 

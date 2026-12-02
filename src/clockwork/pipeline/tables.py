@@ -12,7 +12,6 @@ averaging entrained and free-running days onto one 24 h axis describes neither
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 import xarray as xr
 
@@ -97,53 +96,11 @@ def sleep_bouts(ds: xr.Dataset) -> pd.DataFrame:
     return sleep_analysis.raw_bout_dataframe(ds)
 
 
-def hmm_occupancy(ds: xr.Dataset) -> pd.DataFrame:
-    """Per fly: % of the fitted minutes spent in each HMM state."""
-    from clockwork.core.hmm_models import STATE_NAMES_4, load_hmm_config_from_attrs
-
-    cfg = load_hmm_config_from_attrs(ds)
-    states = ds["hmm_state"].transpose("id", ...).values
-    n_states = cfg.n_states if cfg is not None else int(np.nanmax(states)) + 1
-    names = list(STATE_NAMES_4[:n_states]) if n_states <= 4 else [f"S{i}" for i in range(n_states)]
-    group_of = dam_utilities.fly_group_map(ds, default="All Flies")
-    rows = []
-    for fly, row in zip(ds["id"].values, states):
-        valid = row[row != -1]
-        if valid.size == 0:
-            continue
-        rows.append(
-            {"ID": str(fly), "Group": group_of.get(fly, "All Flies")}
-            | {name: float((valid == s).mean() * 100) for s, name in enumerate(names)}
-        )
-    df = pd.DataFrame(rows, columns=["ID", "Group", *names])
-    return df.sort_values(["Group", "ID"]).reset_index(drop=True)
-
-
-def hmm_states(ds: xr.Dataset) -> pd.DataFrame:
-    """The decoded state of every fly at every minute (-1 = not fitted)."""
-    df = ds["hmm_state"].transpose("time", "id").to_pandas().reset_index()
-    return df.rename(columns={df.columns[0]: "time"})
-
-
-def hmm_zt_fractions(ds: xr.Dataset, bin_size_minutes: int = 30) -> pd.DataFrame:
-    """Per fly and ZT bin: the fraction of time in each state."""
-    from clockwork.core.hmm_models import get_hmm_zt_fractions
-
-    df = get_hmm_zt_fractions(ds, bin_size_minutes=bin_size_minutes)
-    if not df.empty:
-        group_of = dam_utilities.fly_group_map(ds, default="All Flies")
-        df["group"] = df["id"].map(group_of)
-    return df
-
-
 TABLES = {
     "period_summary": period_summary,
     "sleep_summary": sleep_summary,
     "sleep_states": sleep_states,
     "sleep_bouts": sleep_bouts,
-    "hmm_occupancy": hmm_occupancy,
-    "hmm_states": hmm_states,
-    "hmm_zt_fractions": hmm_zt_fractions,
 }
 
 
@@ -159,8 +116,6 @@ def available(ds: xr.Dataset) -> list[str]:
             out.append("sleep_states")
         if "duration" in have:
             out.append("sleep_bouts")
-    if "hmm_state" in have:
-        out += ["hmm_occupancy", "hmm_states", "hmm_zt_fractions"]
     return out
 
 

@@ -84,8 +84,6 @@ def _plan(loaded) -> str:
         lines.append(f"period    {', '.join(methods)} ({an.period.phase})")
     if an.sleep is not None:
         lines.append(f"sleep     threshold {an.sleep.threshold_seconds} s")
-    if an.hmm is not None:
-        lines.append(f"hmm       {an.hmm.preset} preset, fitted on {an.hmm.phase}")
     lines.append(f"outputs   {loaded.output_dir}")
     return "\n".join(f"  {line}" for line in lines)
 

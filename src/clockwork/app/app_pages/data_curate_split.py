@@ -102,7 +102,7 @@ if st.button("Run Curation", key="run_curation"):
                 progress=_curate_cb,
             )
 
-            # Every cache built from the old flies (period tables, HMM, …) is stale.
+            # Every cache built from the old flies (period tables, sleep, …) is stale.
             invalidate_derived_caches()
             st.session_state.dataset = result.live
             st.session_state.curated_dead_data = result.dead

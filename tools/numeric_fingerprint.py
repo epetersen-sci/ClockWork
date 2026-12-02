@@ -6,20 +6,14 @@ right for "did a refactor move anything that matters" and far too coarse for
 answers the second question: it runs the same paths the pages take and saves
 every numeric output unrounded, so two environments can be diffed exactly.
 
-    python tools/numeric_fingerprint.py run  out.npz [--cpu] [--quick]
+    python tools/numeric_fingerprint.py run  out.npz
     python tools/numeric_fingerprint.py diff a.npz b.npz
-
-``--cpu`` hides the GPU (CUDA_VISIBLE_DEVICES=-1 and HMM_USE_GPU=0) before
-anything imports torch, so the ZIP-HMM takes its CPU path in the worker
-processes too; a monkeypatch would not reach spawned workers. (The CWT is
-CPU-only in any case.)
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -34,7 +28,7 @@ MONITORS = [17, 18]
 CWT_FLIES = ["20250115_17_1", "20250115_17_2", "20250115_18_1", "20250115_18_2"]
 VERSIONED = [
     "numpy", "scipy", "astropy", "PyWavelets", "pandas", "xarray", "statsmodels",
-    "hmmlearn", "scikit-learn", "joblib", "netCDF4", "torch", "ptwt",
+    "netCDF4",
 ]
 
 
@@ -91,7 +85,7 @@ def _collect(prefix, ds, out):
             out[f"{prefix}/{name}"] = vals.astype("datetime64[ns]").astype(np.int64)
 
 
-def run(path, quick):
+def run(path):
     import numpy as np
 
     from clockwork.core import dam_utilities, periodograms, sleep_analysis
@@ -102,7 +96,6 @@ def run(path, quick):
         DEFAULT_MAX_BRIDGE_GAP_MINUTES,
         DEFAULT_MIN_DD_DAYS_FLOOR,
     )
-    from clockwork.core.hmm_models import HMMConfig, run_genotype_workflow
     from clockwork.core.preprocessing import (
         ac_default_config,
         cwt_default_config,
@@ -162,19 +155,7 @@ def run(path, quick):
     slept = timed("sleep", lambda: sleep_analysis.sleep_analysis(live, phase=None))
     _collect("sleep", slept, out)
 
-    if not quick:
-        # Few restarts: this is a determinism check on the numerics, not a fit
-        # anyone should read. Each preset exercises a different emission model.
-        for preset in ("wiggin", "improved"):
-            cfg = getattr(HMMConfig, preset)()
-            cfg.n_restarts, cfg.n_iter = 3, 50
-            hmm_ds, _ = timed(f"hmm_{preset}", lambda cfg=cfg: run_genotype_workflow(
-                slept, cfg, verbose=False))
-            _collect(f"hmm_{preset}", hmm_ds[[v for v in hmm_ds.data_vars
-                                             if v.startswith("hmm_")]], out)
-
     meta = {"versions": _versions(), "timings": timings,
-            "cpu_forced": os.environ.get("CUDA_VISIBLE_DEVICES") == "-1",
             "cwt": {k: getattr(periodograms, k, None)
                     for k in ("CWT_WAVELET_PRECISION", "CWT_CONVOLUTION_METHOD")}}
     np.savez_compressed(path, __meta__=np.array(json.dumps(meta)), **out)
@@ -228,17 +209,12 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("out")
-    r.add_argument("--cpu", action="store_true")
-    r.add_argument("--quick", action="store_true", help="skip the HMM")
     d = sub.add_parser("diff")
     d.add_argument("a")
     d.add_argument("b")
     args = p.parse_args()
     if args.cmd == "run":
-        if args.cpu:
-            os.environ["CUDA_VISIBLE_DEVICES"] = "-1"  # "" does NOT hide it on Windows
-            os.environ["HMM_USE_GPU"] = "0"
-        run(args.out, args.quick)
+        run(args.out)
         return 0
     return diff(args.a, args.b)
 

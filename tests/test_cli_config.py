@@ -151,8 +151,8 @@ class TestReading:
             ),
             (
                 "clockwork_config: 1\ninputs: {metadata: m.csv, monitors: .}\n"
-                "analyses: {hmm: {preset: bayesian}}\n",
-                "analyses.hmm.preset",
+                "analyses: {hmm: {}}\n",
+                "The HMM has been removed",
             ),
             ("clockwork_config: 1\ninputs: [m.csv\n", "not valid YAML"),
         ],
@@ -190,15 +190,11 @@ class TestChecks:
                 raw,
                 curation={},
                 split={},
-                analyses={"period": {"methods": {"lomb_scargle": {}}}, "sleep": {}, "hmm": {}},
+                analyses={"period": {"methods": {"lomb_scargle": {}}}, "sleep": {}},
             ),
         )
         assert r.ok, r.errors
         assert r.warnings == []
-
-    def test_hmm_without_sleep_names_the_missing_section(self, raw, tmp_path):
-        r = _check(tmp_path, _minimal(raw, curation={}, analyses={"hmm": {}}))
-        assert any("analyses.hmm needs analyses.sleep" in e for e in r.errors)
 
     def test_sleep_without_curation_is_an_error(self, raw, tmp_path):
         r = _check(tmp_path, _minimal(raw, analyses={"sleep": {}}))
@@ -250,8 +246,8 @@ class TestChecks:
             assert r.ok, r.errors
 
     def test_a_table_from_an_analysis_that_does_not_run(self, raw, tmp_path):
-        r = _check(tmp_path, _minimal(raw, outputs={"tables": ["hmm_states"]}))
-        assert any("hmm_states needs analyses.hmm" in e for e in r.errors)
+        r = _check(tmp_path, _minimal(raw, outputs={"tables": ["sleep_bouts"]}))
+        assert any("sleep_bouts needs analyses.sleep" in e for e in r.errors)
 
     def test_missing_inputs(self, tmp_path):
         r = _check(tmp_path, "clockwork_config: 1\ninputs: {metadata: nope.csv, monitors: nowhere}\n")
@@ -269,10 +265,9 @@ class TestResolved:
         cfg = _write(
             tmp_path / "e.yaml",
             "clockwork_config: 1\ninputs: {metadata: m.csv, monitors: .}\n"
-            "analyses:\n  hmm: {preset: wiggin}\n  period: {methods: {cwt: {}, lomb_scargle: {}}}\n",
+            "analyses:\n  period: {methods: {cwt: {}, lomb_scargle: {}}}\n",
         )
         r = resolved_config(load_config(cfg).config)
-        assert r["analyses"]["hmm"]["emission_model"] == "binary"  # Wiggin's
         cwt = r["analyses"]["period"]["methods"]["cwt"]
         assert cwt["rhythmic_threshold"] > 0
         assert cwt["phase"] == "DD"
@@ -282,7 +277,7 @@ class TestResolved:
         cfg = _write(
             tmp_path / "e.yaml",
             "clockwork_config: 1\ninputs: {metadata: m.csv, monitors: .}\ncuration: {}\n"
-            "analyses:\n  hmm: {preset: harbison, n_states: 3}\n  sleep: {}\n"
+            "analyses:\n  sleep: {}\n"
             "  period: {period_range_hours: [18, 30], methods: {autocorrelation: {}, mesa: {order: fpe}}}\n",
         )
         first = resolved_config(load_config(cfg).config)
@@ -293,9 +288,6 @@ class TestResolved:
 # ---------------------------------------------------------------------------
 # Running one
 # ---------------------------------------------------------------------------
-
-QUICK_HMM = {"preset": "wiggin", "phase": "LD", "n_states": 3, "n_restarts": 2, "n_iter": 15}
-
 
 @pytest.fixture(scope="module")
 def ran(raw, tmp_path_factory):
@@ -319,7 +311,6 @@ def ran(raw, tmp_path_factory):
                     },
                 },
                 "sleep": {"threshold_seconds": 360},
-                "hmm": QUICK_HMM,
             },
         ),
     )
@@ -343,9 +334,6 @@ class TestRun:
             "sleep_summary",
             "sleep_states",
             "sleep_bouts",
-            "hmm_occupancy",
-            "hmm_states",
-            "hmm_zt_fractions",
         }
 
     def test_the_tables_hold_every_fly(self, ran):
@@ -383,7 +371,6 @@ class TestRun:
             "Period &amp; rhythmicity",
             "CWT group-averaged scalograms",
             "Sleep",
-            "HMM sleep states",
         ):
             assert f"<h2>{title}</h2>" in text, title
         assert "could not be drawn" not in text
@@ -445,7 +432,7 @@ class TestRunFromASavedDataset:
         res = run_experiment(loaded)
         ds = pipeline.load_netcdf(res.dataset)
         assert float(ds.attrs["ls_min_period"]) == 20.0
-        assert "hmm_state" in ds.data_vars  # what was on it stays
+        assert "sleep" in ds.data_vars  # what was on it stays
 
     def test_curating_it_again_is_refused(self, ran, tmp_path):
         _, out, _ = ran
@@ -458,14 +445,14 @@ class TestRunFromASavedDataset:
 
 
     def test_tables_can_come_from_results_already_on_it(self, ran, tmp_path):
-        """No analyses section: the period and HMM tables come from the results
+        """No analyses section: the period and sleep tables come from the results
         the saved dataset already holds, and validate must allow asking for them."""
         _, out, _ = ran
         r = _check(
             tmp_path,
             "clockwork_config: 1\n"
             f"inputs: {{dataset: {out.dataset.as_posix()}}}\n"
-            "outputs: {tables: [period_summary, hmm_states]}\n",
+            "outputs: {tables: [period_summary, sleep_bouts]}\n",
         )
         assert r.ok, r.errors
 
@@ -481,14 +468,14 @@ class TestForce:
         first = run_experiment(loaded)
         # What an earlier, different run would have left behind, and a file of
         # the user's own.
-        (first.out_dir / "tables" / "hmm_states.csv").write_text("stale")
+        (first.out_dir / "tables" / "sleep_bouts.csv").write_text("stale")
         (first.out_dir / "scalograms").mkdir()
         (first.out_dir / "scalograms" / "averaged_scalogram_old.png").write_bytes(b"stale")
         (first.out_dir / "my_notes.txt").write_text("keep me")
 
         second = run_experiment(loaded, force=True)
         assert set(second.tables) == {"period_summary"}
-        assert not (second.out_dir / "tables" / "hmm_states.csv").exists()
+        assert not (second.out_dir / "tables" / "sleep_bouts.csv").exists()
         assert not (second.out_dir / "scalograms").exists()
         assert (second.out_dir / "my_notes.txt").read_text() == "keep me"
         assert second.dataset.is_file() and second.report.is_file()
@@ -524,7 +511,7 @@ class TestCommands:
     def test_validate_fails_on_a_bad_file(self, raw, tmp_path, capsys):
         bad = _write(tmp_path / "bad.yaml", _minimal(raw, analyses={"hmm": {}}))
         assert cli.main(["validate", str(bad)]) == 1
-        assert "analyses.hmm needs analyses.sleep" in capsys.readouterr().err
+        assert "The HMM has been removed" in capsys.readouterr().err
 
     def test_run_does_not_start_a_bad_file(self, raw, tmp_path, capsys):
         bad = _write(tmp_path / "bad.yaml", _minimal(raw, analyses={"sleep": {}}))

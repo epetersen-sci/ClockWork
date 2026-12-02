@@ -76,13 +76,6 @@ COMPONENTS = (
         "(the per-fly ultradian results are kept either way).",
         prefixes=("sleep_wavelet_",),
     ),
-    LargeComponent(
-        key="hmm_confidence",
-        label="HMM state confidence",
-        description="The decoder's confidence in each fly's state at every minute.",
-        needed_for="Nothing drawn on the pages; the states themselves are kept.",
-        variables=("hmm_confidence",),
-    ),
 )
 BY_KEY = {c.key: c for c in COMPONENTS}
 
@@ -105,11 +98,14 @@ def present(ds: xr.Dataset) -> list[tuple[LargeComponent, int]]:
 
 
 def omitted(ds: xr.Dataset) -> list[str]:
-    """The keys of the components left out when ``ds`` was saved."""
+    """The keys of the components left out when ``ds`` was saved. Keys this
+    version no longer knows (``hmm_confidence``, from before the HMM was removed)
+    are skipped."""
     try:
-        return list(json.loads(ds.attrs.get(OMITTED_ATTR) or "[]"))
+        keys = json.loads(ds.attrs.get(OMITTED_ATTR) or "[]")
     except ValueError:
         return []
+    return [k for k in keys if k in BY_KEY]
 
 
 def was_omitted(ds: xr.Dataset, key: str) -> bool:

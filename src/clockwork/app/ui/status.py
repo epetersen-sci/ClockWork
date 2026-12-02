@@ -16,7 +16,6 @@ DISPLAY_NAMES = {
     "cwt": "CWT",
     "lomb_scargle": "Lomb-Scargle",
     "autocorrelation": "Autocorrelation",
-    "hmm": "HMM",
     "sleep_deprivation": "Sleep depriv.",
     "phase_shift": "Phase shift",
     "sleep_ultradian": "Ultradian",

@@ -1225,8 +1225,9 @@ def _centered_rolling_mean(values, window, block=256):
 #: The data variables an import produces. Everything else on a dataset was
 #: computed from them by some analysis.
 RAW_DATA_VARS = ("activity",)
-#: Prefixes of the coords and attrs that analyses write (period, sleep, HMM,
-#: sleep deprivation, phase shift, and the preprocessing they record).
+#: Prefixes of the coords and attrs that analyses write (period, sleep,
+#: sleep deprivation, phase shift, and the preprocessing they record). "hmm_"
+#: stays so HMM results on datasets saved by earlier versions are cleared too.
 ANALYSIS_PREFIXES = (
     "cwt_",
     "ls_",
@@ -1247,7 +1248,7 @@ def drop_analysis_outputs(ds):
 
     Keeps the imported ``activity``, the metadata coords and the curation / split
     settings; drops every other data variable (``moving``, ``sleep``, period
-    estimates and spectra, HMM states, …), the coords and attrs analyses write,
+    estimates and spectra, sleep masks, …), the coords and attrs analyses write,
     and any dimension only those results used.
 
     Curation calls this first. Results computed on uncurated flies describe flies
@@ -2283,8 +2284,6 @@ MASK_VARS_WITH_MISSING_SENTINEL = frozenset(
         "sleep_short",
         "sleep_intermediate",
         "sleep_long",
-        "hmm_state",
-        "hmm_sleep",
     }
 )
 

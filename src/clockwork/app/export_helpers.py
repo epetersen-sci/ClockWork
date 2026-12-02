@@ -10,7 +10,7 @@ The experiment name comes from the metadata file, so two runs sharing a working
 folder do not overwrite each other. One button per graph; a confirmation shows the
 written path.
 
-Used by the Periodograms, Period Analysis, Sleep and Activity, and HMM pages so the
+Used by the Periodograms, Period Analysis, and Sleep and Activity pages so the
 export mechanism is defined ONCE (no per-page drift). ``streamlit`` and
 ``dam_utilities`` are imported INSIDE the functions so this module always uses
 whichever streamlit the calling page is running under, rather than binding one at

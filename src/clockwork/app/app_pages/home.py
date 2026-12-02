@@ -41,8 +41,6 @@ The sidebar groups the modules into four sections.
 - **Sleep states** — the short / intermediate / long bounds, and the Abhilash et al.
   2026 figures drawn under them.
 - **Sleep deprivation** — baseline sleep against post-deprivation recovery (rebound).
-- **HMM analysis** — cross-validate the state count and emission model, then fit it:
-  Hidden Markov Model sleep/wake state classification, in two tabs.
 
 **Export** — save the dataset as NetCDF and write CSV summaries, or export into the
 SCAMP MATLAB toolbox format.

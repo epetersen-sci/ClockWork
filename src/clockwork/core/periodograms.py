@@ -51,7 +51,7 @@ except Exception:  # pragma: no cover - statsmodels is in requirements
 
 from tqdm import tqdm
 
-# Fix OpenMP duplicate library issue on Windows (must be set before importing torch/numpy/scipy)
+# Fix OpenMP duplicate library issue on Windows (must be set before importing numpy/scipy)
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 # Recommended (NOT enforced) minimum DD days for period analysis — a soft,

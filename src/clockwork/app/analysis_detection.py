@@ -31,7 +31,6 @@ def detect_analyses(ds: xr.Dataset) -> dict:
         "cwt": any(v.startswith("cwt_") for v in var_names),
         "lomb_scargle": any(v.startswith("ls_") for v in var_names),
         "autocorrelation": any(v.startswith("ac_") for v in var_names),
-        "hmm": any(v.startswith("hmm_") for v in var_names),
         # SD stores its per-fly result (sleep_deprivation.add_sd_results). A dataset
         # saved before that carries only the sd_* parameters, and no result to show.
         "sleep_deprivation": "sd_baseline_sleep" in var_names,
@@ -68,7 +67,6 @@ def format_status_summary(analyses: dict) -> str:
         "cwt": "CWT (Continuous Wavelet Transform)",
         "lomb_scargle": "Lomb-Scargle Periodogram",
         "autocorrelation": "Autocorrelation",
-        "hmm": "HMM (Hidden Markov Model)",
         "sleep_deprivation": "Sleep Deprivation",
         "phase_shift": "Phase Shift (light pulse)",
         "sleep_states": "Sleep State Classification",

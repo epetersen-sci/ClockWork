@@ -1,7 +1,7 @@
 """The config file: one experiment, from the raw files to the outputs.
 
 :class:`ExperimentConfig` is the whole file. Each section is the config of the
-step that runs it (``pipeline.data``, ``period``, ``sleep``, ``hmm``), so the file
+step that runs it (``pipeline.data``, ``period``, ``sleep``), so the file
 and the GUI describe an analysis with the same objects. This module adds what
 only a FILE needs:
 
@@ -34,7 +34,6 @@ from clockwork.pipeline.data import (
     InputsConfig,
     SplitConfig,
 )
-from clockwork.pipeline.hmm import TUNABLE, HmmConfig
 from clockwork.pipeline.period import METHOD_KEYS, PeriodConfig, Preprocessing, _Classified
 from clockwork.pipeline.sleep import SleepConfig
 
@@ -46,6 +45,10 @@ CONFIG_VERSION = 1
 #: Analyses that exist in the GUI but not (yet) in a config file. Naming one is
 #: an error that says so, rather than "unknown key".
 GUI_ONLY = {"phase_shift": "Phase shift", "sleep_deprivation": "Sleep deprivation"}
+#: Analyses that have been removed. Naming one says why, rather than "unknown key".
+REMOVED = {
+    "hmm": "The HMM has been removed until it can be validated against real data",
+}
 
 #: The Excel workbooks a run can write (pipeline.workbooks.ANALYSES keys).
 WorkbookName = Literal[
@@ -58,7 +61,6 @@ WorkbookName = Literal[
     "spectra",
     "cwt_ridges",
     "scalograms",
-    "hmm",
     "sleep_deprivation",
     "phase_shift",
     "ultradian",
@@ -70,9 +72,6 @@ TableName = Literal[
     "sleep_summary",
     "sleep_states",
     "sleep_bouts",
-    "hmm_occupancy",
-    "hmm_states",
-    "hmm_zt_fractions",
 ]
 #: The analysis each table is made from.
 TABLE_NEEDS: dict[str, str] = {
@@ -80,9 +79,6 @@ TABLE_NEEDS: dict[str, str] = {
     "sleep_summary": "sleep",
     "sleep_states": "sleep",
     "sleep_bouts": "sleep",
-    "hmm_occupancy": "hmm",
-    "hmm_states": "hmm",
-    "hmm_zt_fractions": "hmm",
 }
 
 #: Keys whose value is a path, relative to the file that names it.
@@ -103,7 +99,6 @@ _RUN_WITH_DEFAULTS = (
     ("split",),
     ("outputs",),
     ("analyses", "sleep"),
-    ("analyses", "hmm"),
     ("analyses", "period"),
     ("analyses", "period", "methods", "lomb_scargle"),
     ("analyses", "period", "methods", "autocorrelation"),
@@ -121,12 +116,14 @@ class Analyses(_Section):
 
     period: PeriodConfig | None = None
     sleep: SleepConfig | None = None
-    hmm: HmmConfig | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _gui_only(cls, data):
         if isinstance(data, dict):
+            for key in data:
+                if key in REMOVED:
+                    raise ValueError(f"analyses.{key}: {REMOVED[key]}; delete this section")
             named = [GUI_ONLY[k] for k in data if k in GUI_ONLY]
             if named:
                 raise ValueError(
@@ -198,7 +195,7 @@ class ExperimentConfig(_Section):
                 out[name] = section.overrides()
         analyses = {
             name: getattr(self.analyses, name).overrides()
-            for name in ("period", "sleep", "hmm")
+            for name in ("period", "sleep")
             if getattr(self.analyses, name) is not None
         }
         if analyses:
@@ -398,7 +395,7 @@ class _Source:
     slept: bool = False
     stamped_phase: str | None = None  # a saved LD- or DD-only partition
     ac_classified: bool = False  # carries autocorrelation's rhythmic call
-    #: analyses whose results the saved dataset already holds ("period", "hmm")
+    #: analyses whose results the saved dataset already holds ("period")
     results: frozenset = frozenset()
 
 
@@ -448,17 +445,10 @@ def check_config(loaded: LoadedConfig) -> CheckReport:
     # -- upstream steps (docs rule 5) ----------------------------------------
     an = cfg.analyses
     curated = cfg.curation is not None or (source is not None and source.curated)
-    slept = an.sleep is not None or (source is not None and source.slept)
     if an.sleep is not None and not curated:
         report.errors.append(
             "analyses.sleep needs curation, which marks each minute moving or still; "
             "add `curation: {}` to curate with the defaults"
-        )
-    if an.hmm is not None and not slept:
-        report.errors.append(
-            "analyses.hmm needs analyses.sleep: the sleep threshold changes the "
-            "model's input, so it has to be chosen; add `sleep: {}` under analyses "
-            "for the standard 5-minute definition"
         )
     if an.period is not None and not curated:
         report.warnings.append(
@@ -467,18 +457,15 @@ def check_config(loaded: LoadedConfig) -> CheckReport:
         )
 
     # -- phases ----------------------------------------------------------------
-    if source is not None:
-        if an.period is not None:
-            for key in METHOD_KEYS:
-                if getattr(an.period.methods, key) is not None:
-                    _check_phase(
-                        report,
-                        f"analyses.period ({key})",
-                        an.period.effective(key)["phase"],
-                        source,
-                    )
-        if an.hmm is not None:
-            _check_phase(report, "analyses.hmm", an.hmm.phase, source)
+    if source is not None and an.period is not None:
+        for key in METHOD_KEYS:
+            if getattr(an.period.methods, key) is not None:
+                _check_phase(
+                    report,
+                    f"analyses.period ({key})",
+                    an.period.effective(key)["phase"],
+                    source,
+                )
 
     if an.period is not None:
         m = an.period.methods
@@ -501,7 +488,7 @@ def check_config(loaded: LoadedConfig) -> CheckReport:
             )
 
     # -- outputs -------------------------------------------------------------------
-    ran = {k for k in ("period", "sleep", "hmm") if getattr(an, k) is not None}
+    ran = {k for k in ("period", "sleep") if getattr(an, k) is not None}
     if source is not None:
         # A table can also come from results the input dataset already holds.
         ran |= ({"sleep"} if source.slept else set()) | source.results
@@ -590,7 +577,6 @@ def _inspect_netcdf(path: Path, report: CheckReport) -> _Source | None:
                 name
                 for name, var in (
                     ("period", ("ls_period", "ac_period", "cwt_period", "mesa_period")),
-                    ("hmm", ("hmm_state",)),
                 )
                 if any(v in ds.data_vars for v in var)
             )
@@ -652,10 +638,6 @@ def resolved_config(config: ExperimentConfig, group_columns=None) -> dict[str, A
                 )
             methods[key] = d
         out["analyses"]["period"]["methods"] = methods
-    hmm = config.analyses.hmm
-    if hmm is not None:
-        core = hmm.core()
-        out["analyses"]["hmm"].update({k: getattr(core, k) for k in TUNABLE})
     return out
 
 
@@ -668,10 +650,8 @@ PROVENANCE_PACKAGES = (
     "xarray",
     "astropy",
     "PyWavelets",
-    "hmmlearn",
     "statsmodels",
     "netCDF4",
-    "torch",
 )
 
 

@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clockwork-sci"
 version = "0.1.0"
-description = "Analysis of Drosophila Activity Monitor (DAM) data: circadian period, sleep, HMM sleep states, phase shifts and sleep deprivation."
+description = "Analysis of Drosophila Activity Monitor (DAM) data: circadian period, sleep, sleep states, phase shifts and sleep deprivation."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -40,7 +40,8 @@ dependencies = [
     # numpy 2.0-2.2 are bit-identical to each other; 2.3/2.4 move AC and CWT
     # summaries by <= 4e-7 relative (float rounding; every call unchanged).
     "numpy>=2.0,<3",
-    # scipy 1.15-1.17 bit-identical; 1.13/1.14 move only HMM confidence, 1e-7.
+    # scipy 1.15-1.17 bit-identical; 1.13/1.14 moved only the (since removed)
+    # HMM confidence, by 1e-7.
     "scipy>=1.13,<2",
     # astropy 6.1-7.2 bit-identical. 8.0 changes Lomb-Scargle power (0.06%),
     # periodogram (up to 8%) and FAP (up to 27%): capped until that is
@@ -63,10 +64,6 @@ dependencies = [
     "netCDF4>=1.7.1",        # .nc backend; first release built against numpy 2
     "openpyxl>=3.1.5",       # pandas 3 refuses anything older for read_excel
     # --- Analysis ----------------------------------------------------------
-    # <0.4: hmm_models subclasses BaseHMM and overrides private hooks
-    # (_accumulate_sufficient_statistics, _do_mstep, ...), which any minor
-    # release may change. Lift the cap only after the HMM tests pass on it.
-    "hmmlearn>=0.3.3,<0.4",
     # MESA (Burg) + multipletests. >=0.14.6: earlier releases break beside
     # pandas 3 (a changed pandas helper), and MESA's per-fly error handling
     # turned that into every fly silently having no MESA period.
@@ -75,7 +72,6 @@ dependencies = [
     # statistics (core/group_stats.py). Floor = the release tests/test_group_stats.py
     # was checked against R with.
     "scikit-posthocs>=0.17.1",
-    "joblib>=1.4",           # Parallel(return_as="generator_unordered") is new in 1.4
     # --- UI & plotting -----------------------------------------------------
     # 1.63: st.title(icon=) (router), persist_state= (1.59), st.tabs(key=,
     # on_change=) and st.navigation(expanded=) (1.56).
@@ -96,10 +92,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# GPU acceleration for the ZIP-HMM likelihood only (the CWT is CPU-only by
-# design). Install the torch build that matches your CUDA first:
-# https://pytorch.org/get-started/locally/
-gpu = ["torch>=2.0"]
 # The test suite uses streamlit's own AppTest (streamlit.testing.v1), which
 # ships with streamlit: no browser, no server, no webdriver.
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "packaging>=23", "threadpoolctl>=3"]

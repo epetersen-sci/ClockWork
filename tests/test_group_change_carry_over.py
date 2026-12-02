@@ -5,7 +5,7 @@ which predates curation, the split and every analysis. pipeline.carry_over puts
 that work back. The contract it is held to here: carrying work across a subset
 gives exactly what doing the work after the subset gives. Curation, the split
 and sleep are re-applied from their recorded settings; period results are kept
-fly by fly; results that describe GROUPS (the HMM) are dropped and said so.
+fly by fly; results that describe GROUPS (the CWT group scalograms) are dropped and said so.
 """
 
 import shutil
@@ -101,11 +101,11 @@ class TestWideningBringsInFliesNeverAnalysed:
 
 
 class TestGroupLevelResultsAreDropped:
-    def test_the_hmm_does_not_carry_over(self, imported, worked):
-        with_hmm = worked.assign(hmm_state=xr.zeros_like(worked["sleep"]))
-        ds, notes = pipeline.carry_over(pipeline.subset(imported, KEEP_ONE), with_hmm)
-        assert "hmm_state" not in ds.data_vars
-        assert any("HMM" in n for n in notes)
+    def test_group_scalograms_do_not_carry_over(self, imported, worked):
+        with_scalograms = worked.assign_attrs(cwt_group_average_paths="[]")
+        ds, notes = pipeline.carry_over(pipeline.subset(imported, KEEP_ONE), with_scalograms)
+        assert "cwt_group_average_paths" not in ds.attrs
+        assert any("CWT group-averaged scalograms" in n for n in notes)
 
 
 class TestTheGroupsPage:
@@ -141,9 +141,9 @@ class TestTheGroupsPage:
         assert not [w for w in at.warning if "discards some results" in w.value]
 
     def test_the_warning_names_what_would_be_lost(self, app, imported, worked):
-        with_hmm = worked.assign(hmm_state=xr.zeros_like(worked["sleep"]))
-        at = app(ds=with_hmm, page="data_groups", dataset_full=imported)
+        with_scalograms = worked.assign_attrs(cwt_group_average_paths="[]")
+        at = app(ds=with_scalograms, page="data_groups", dataset_full=imported)
         warnings = [w.value for w in at.warning if "discards some results" in w.value]
         assert len(warnings) == 2  # beside both group-change buttons
-        assert "HMM" in warnings[0]
+        assert "CWT group-averaged scalograms" in warnings[0]
         assert "curation" not in warnings[0].split("do not:")[1]  # named as carried, not lost

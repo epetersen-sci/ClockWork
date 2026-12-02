@@ -31,7 +31,6 @@ _WHAT = {
     "spectra": "Each fly's periodogram and autocorrelation curve.",
     "cwt_ridges": "The CWT period and power of each fly over time. Large and slow to write.",
     "scalograms": "The group-averaged CWT scalograms (Period → Scalograms).",
-    "hmm": "State occupancy and ZT state fractions.",
     "sleep_deprivation": "Baseline and recovery profiles, phase totals, rebound.",
     "phase_shift": "Group comparison by day, phase response, per-fly regression.",
     "ultradian": "Per-fly ultradian rhythmicity of each sleep state.",
@@ -101,7 +100,7 @@ def render(ds):
             value=False,
             key="data_export_per_minute",
             persist_state="session",
-            help="Activity, sleep and HMM states at every minute: one row per minute, "
+            help="Activity and sleep at every minute: one row per minute, "
             "one column per fly. Slow: about 45 s per sheet for 190 flies over 12 days.",
         )
 

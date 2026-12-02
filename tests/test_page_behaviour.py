@@ -13,49 +13,6 @@ def _captions(at):
     return [c.value for c in at.caption]
 
 
-class TestHMMPhasePicker:
-    """Item 3: cross-validation must run on an explicitly chosen phase."""
-
-    def test_phase_radio_offers_ld_and_dd_defaulting_to_ld(self, app, master_ds):
-        at = app(ds=master_ds, page="hmm")
-        radio = at.radio(key="cv_phase_choice")
-        assert radio.options == ["LD", "DD"]
-        assert radio.value == "LD"
-
-    def test_usable_fly_count_is_phase_specific(self, app, master_ds):
-        """`len(ds['id'])` is identical for LD and DD, because select_phase masks
-        rather than subsets. The count that matters is flies with usable minutes,
-        and the page must report THAT or the picker looks inert."""
-        counts = {}
-        for phase in ("LD", "DD"):
-            at = app(ds=master_ds, page="hmm", cv_phase_choice=phase)
-            assert not at.exception
-            fold = next(c for c in _captions(at) if "fold holds out" in c)
-            counts[phase] = fold
-        assert counts["LD"] != counts["DD"] or "usable" in counts["LD"], (
-            "the fold caption should describe the selected phase"
-        )
-
-    def test_no_transition_falls_back_to_full_recording(self, app, unsplit_ds):
-        """Mirrors the analysis tab's else branch: say so rather than silently
-        cross-validating on a mix the user did not choose."""
-        at = app(ds=unsplit_ds, page="hmm")
-        assert not at.exception
-        # By key, not `not at.radio`: the two HMM views share a page now, so the
-        # analysis tab's own widgets are on screen too and a bare count would be
-        # asserting something about a different tab.
-        assert "cv_phase_choice" not in at.session_state
-        assert any("full recording" in c for c in _captions(at))
-
-    def test_phase_mismatch_warning_is_shown(self, app, master_ds):
-        """The two HMM views keep unlinked widget keys — one page now, but still
-        two phase pickers — so the note telling the user to match the phase by
-        hand is the only thing preventing a model selected on LD being used for
-        a DD fit."""
-        at = app(ds=master_ds, page="hmm")
-        assert any("**Analysis** tab" in i.value for i in at.info)
-
-
 class TestSharedGroupFilter:
     """Item 11: one app-wide display group selection, surviving page switches."""
 

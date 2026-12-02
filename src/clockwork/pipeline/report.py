@@ -3,8 +3,7 @@ check it by eye.
 
 For each step that ran it shows what someone at the GUI would have looked at
 before accepting the result: who curation removed, how long each fly's epochs
-are, the rhythmicity cutoff distributions, the sleep totals, HMM state
-occupancy. The figures are the GUI's own (``core.plotting``), so the report and
+are, the rhythmicity cutoff distributions and the sleep totals. The figures are the GUI's own (``core.plotting``), so the report and
 the pages cannot disagree about what a result looks like.
 
 Self-contained: plotly.js is embedded once, so the file opens offline and can be
@@ -67,7 +66,6 @@ def build_report(ds: xr.Dataset, record: RunRecord, config) -> str:
         ("Period & rhythmicity", lambda: _period_section(ds, config)),
         ("CWT group-averaged scalograms", lambda: _scalogram_section(record)),
         ("Sleep", lambda: _sleep_section(ds, _stats_setting(config))),
-        ("HMM sleep states", lambda: _hmm_section(ds, _stats_setting(config))),
     ):
         try:
             content = section()
@@ -284,33 +282,6 @@ def _sleep_section(ds, setting=group_stats.RECOMMENDED) -> str:
                     )
                 )
     return "".join(out)
-
-
-def _hmm_section(ds, setting=group_stats.RECOMMENDED) -> str:
-    if "hmm_state" not in ds.data_vars:
-        return ""
-    occ = tables.hmm_occupancy(ds)
-    if occ.empty:
-        return "<p class='warn'>No fly has a decoded state.</p>"
-    states = [c for c in occ.columns if c not in ("ID", "Group")]
-    figures = _violins_with_stats(
-        occ,
-        [(s, f"Time in {s}") for s in states],
-        group_stats.resolve_family(group_stats.WELCH, setting),
-        y_title="% of fitted time",
-    )
-    attrs = ds.attrs
-    rows = [
-        (k, attrs[a])
-        for k, a in (
-            ("States", "hmm_n_states"),
-            ("Emission", "hmm_emission_model"),
-            ("Training", "hmm_training_scope"),
-            ("Fitted on", "hmm_phase"),
-        )
-        if a in attrs
-    ]
-    return _kv(rows) + figures
 
 
 # ---------------------------------------------------------------------------

@@ -53,7 +53,6 @@ _ANALYSIS_NAMES = (
     ("lomb_scargle", "Lomb-Scargle"),
     ("cwt", "CWT"),
     ("sleep", "sleep"),
-    ("hmm", "HMM"),
     ("sleep_deprivation", "sleep deprivation"),
     ("phase_shift", "phase shift"),
 )

@@ -1,7 +1,7 @@
 """Session-state defaults and cache invalidation.
 
 These lived in the Data Loading page, which meant the *import* page had to carry
-a hardcoded registry of every other page's session keys — HMM, sleep deprivation,
+a hardcoded registry of every other page's session keys — sleep deprivation,
 rhythmicity, the preprocessing heatmap. Adding a cache to any page meant
 remembering to edit a page you were not working on, and one entry
 (``param_sweep_results``) already outlived the page that created it.
@@ -46,17 +46,6 @@ DERIVED_CACHE_KEYS = (
     "rhythmicity_per_fly_df",
     "rhythmicity_summary_df",
     "_period_sens_df",
-    # HMM
-    "hmm_results",
-    "hmm_config",
-    "hmm_by_phase",
-    "hmm_view_phase",
-    "_last_hmm_preset",
-    "_hmm_occ_df",
-    "_hmm_tc_df",
-    "_hmm_zt_df",
-    "cv_fold_df",
-    "cv_summary_df",
     # Sleep deprivation (its result is on the dataset; see sleep_deprivation.sd_results)
     "sd_config",
     # Preprocessing UI bits

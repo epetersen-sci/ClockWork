@@ -1,7 +1,7 @@
 """``clockwork run``: one config file, start to finish.
 
 The steps are the ones the GUI calls, in the order the GUI takes them: import,
-groups, curation, the LD/DD split, then period, sleep and the HMM. What this
+groups, curation, the LD/DD split, then period and sleep. What this
 module adds is the bookkeeping of an unattended run — where the outputs go,
 never overwriting them by accident, and recording exactly what ran.
 
@@ -48,7 +48,6 @@ from clockwork.pipeline.experiment import (
     provenance,
     resolved_config,
 )
-from clockwork.pipeline.hmm import run_hmm
 from clockwork.pipeline.period import run_period
 from clockwork.pipeline.report import RunRecord, build_report
 from clockwork.pipeline.scalograms import (
@@ -192,9 +191,6 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
     if an.sleep is not None:
         with step("sleep"):
             ds = detect_sleep(ds, an.sleep, progress=progress("sleep"))
-    if an.hmm is not None:
-        with step("hmm"):
-            ds = run_hmm(ds, an.hmm, progress=progress("hmm")).master
 
     # -- outputs ---------------------------------------------------------------------
     record.finished = _dt.datetime.now()
@@ -291,7 +287,7 @@ def _clear_previous_outputs(out_dir: Path, experiment: str) -> None:
     """Remove an earlier run's outputs before this run writes its own.
 
     Without this, --force overwrote the files this run writes and left the rest:
-    drop the HMM from a config and rerun, and the old hmm_*.csv sat beside the
+    drop sleep from a config and rerun, and the old sleep_*.csv sat beside the
     new tables looking like part of the new run. Only ClockWork's own outputs go;
     anything else someone put in the folder stays.
     """

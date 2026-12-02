@@ -27,7 +27,7 @@ FLIES = [f"20250115_{m}_{k}" for m in (17, 18) for k in (1, 2, 3, 4)]
 @pytest.fixture(scope="module")
 def analysed(example_ds):
     """Eight example flies through the real pipeline: curation, the split, all four
-    period methods, sleep and a quick HMM."""
+    period methods and sleep."""
     ds = pipeline.curate(example_ds.sel(id=FLIES), pipeline.CurationConfig()).live
     ds = pipeline.split(ds, pipeline.SplitConfig())
     period = PeriodConfig(
@@ -36,9 +36,7 @@ def analysed(example_ds):
         )
     )
     ds = pipeline.run_period(ds, period)
-    ds = pipeline.detect_sleep(ds, pipeline.SleepConfig())
-    hmm = pipeline.HmmConfig(phase="LD", preset="wiggin", n_states=3, n_restarts=2, n_iter=10)
-    return pipeline.run_hmm(ds, hmm).master
+    return pipeline.detect_sleep(ds, pipeline.SleepConfig())
 
 
 def _sheets(ds, key, **kw):
@@ -55,7 +53,7 @@ def _ld(ds):
 def test_greyed_out_analyses_say_why(analysed):
     avail = wb.availability(analysed)
     for key in ("activity", "sleep", "sleep_bouts", "sleep_states", "period", "spectra",
-                "cwt_ridges", "hmm"):
+                "cwt_ridges"):
         assert avail[key] is None, (key, avail[key])
     assert "Sleep deprivation has not been run" in avail["sleep_deprivation"]
     with pytest.raises(ValueError, match="Phase shift"):
@@ -68,7 +66,7 @@ def test_a_component_left_out_at_save_says_so(analysed):
 
 
 @pytest.mark.parametrize("key", ["activity", "sleep", "sleep_bouts", "sleep_states", "period",
-                                 "rhythmicity", "spectra", "cwt_ridges", "hmm"])
+                                 "rhythmicity", "spectra", "cwt_ridges"])
 def test_every_workbook_builds_and_ends_with_parameters(analysed, key):
     sheets = wb.build_workbook(analysed, key, wb.ExportOptions(other_epoch=True))
     names = [n for n, _ in sheets]
@@ -188,16 +186,6 @@ def test_spectra_curves_are_the_stored_curves(analysed):
         analysed["ls_periodogram"].sel(id=fly).values,
         equal_nan=True,
     )
-
-
-def test_hmm_occupancy_matches_xarray(analysed):
-    occ = _sheets(analysed, "hmm", level="per_fly")["Occupancy per fly"].set_index("ID")
-    state = analysed["hmm_state"]
-    fitted = state.where(state >= 0)
-    expected = (fitted == 0).sum("time") / fitted.notnull().sum("time") * 100
-    for fly in analysed["id"].values:
-        if int(fitted.sel(id=fly).notnull().sum()):
-            assert occ.loc[str(fly)].iloc[1] == pytest.approx(float(expected.sel(id=fly)))
 
 
 # --------------------------------------------------------------- the parameters sheet

@@ -3,8 +3,8 @@
 ClockWork analyses *Drosophila* activity recordings from Trikinetics DAM
 monitors. It reads the files the monitors write, removes flies that died during
 the experiment, and produces actograms, sleep measurements, and circadian period
-and rhythmicity. It also covers less routine analyses: sleep states, hidden
-Markov models, phase shifts after a light pulse, and sleep deprivation.
+and rhythmicity. It also covers less routine analyses: sleep states, phase
+shifts after a light pulse, and sleep deprivation.
 
 ClockWork was written for the people who run the experiments. It is used
 through an app in a web browser, and no programming is needed.
@@ -284,8 +284,8 @@ means shorter. Step 5 measures this.
 
 Go to **Activity & Sleep → Activity & Sleep**, open the **Sleep** tab, and click
 **Detect sleep**. Sleep is scored with the standard definition for flies: 5 or
-more minutes without movement. The Sleep states, Sleep deprivation and HMM
-analysis pages all use this result, so run it before visiting them.
+more minutes without movement. The Sleep states and Sleep deprivation pages
+both use this result, so run it before visiting them.
 
 The first plot shows the percentage of each half hour spent asleep across the
 day:

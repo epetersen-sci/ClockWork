@@ -100,7 +100,7 @@ class TestPageWiring:
     def test_regroup_clears_a_previously_computed_analysis(self, app, master_ds):
         """The part that matters: a period analysis computed under the old labels
         must be cleared rather than shown against the new ones."""
-        stale = dict.fromkeys(("circ_df", "rhythmicity_df", "hmm_results"), "stale-result")
+        stale = dict.fromkeys(("circ_df", "rhythmicity_df", "rhythmicity_summary"), "stale-result")
         at = app(ds=master_ds, page="data_groups", **stale)
         for key in stale:
             assert at.session_state[key] == "stale-result", "fixture precondition"
@@ -115,7 +115,7 @@ class TestPageWiring:
                 "that no longer exist"
             )
 
-    @pytest.mark.parametrize("key", ["circ_df", "hmm_results", "rhythmicity_summary"])
+    @pytest.mark.parametrize("key", ["circ_df", "rhythmicity_df", "rhythmicity_summary"])
     def test_cleared_keys_are_registered_as_derived(self, key):
         """Guard the registry rather than each call site: anything cleared here is
         cleared because it is listed in DERIVED_CACHE_KEYS."""

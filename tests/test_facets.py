@@ -451,20 +451,3 @@ class TestSleepDeprivationPage:
         assert "ctrl-25C — Baseline" in names
 
 
-class TestHmmArrangement:
-    def test_zt_fractions_one_row_per_panel(self, master_ds):
-        from clockwork.core import hmm_models
-
-        rng = np.random.default_rng(0)
-        ds = master_ds.assign(
-            hmm_state=(("id", "time"), rng.integers(0, 4, (master_ds.sizes["id"], master_ds.sizes["time"])))
-        )
-        tab = facets.fly_factor_table(ds)
-        spec = facets.FacetSpec(compare_by="temperature", panel_by=("genotype",))
-        rows = facets.arrange_groups(tab, spec, sorted(tab["group"].unique()))
-        fig = hmm_models.plot_zt_state_fractions(ds, n_states=4, panel_rows=rows)
-        visible = [ax for ax in fig.axes if ax.get_visible() and ax.get_title()]
-        assert [ax.get_title() for ax in visible] == ["ctrl-25C", "ctrl-29C", "mut-25C", "mut-29C"]
-        # two rows: ctrl's axes share a row, above mut's
-        assert visible[0].get_position().y0 == visible[1].get_position().y0
-        assert visible[2].get_position().y0 < visible[0].get_position().y0

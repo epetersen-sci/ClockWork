@@ -59,9 +59,7 @@ if __name__ == "__main__":
     #
     # Two former pages are gone, both because they were STEPS rather than
     # destinations. Sleep analysis is now the control at the top of the Sleep
-    # tab, beside the figures it produces; HMM model selection is the first tab
-    # of HMM analysis, beside the run it parameterises. Nobody opens an app to
-    # run a step.
+    # tab, beside the figures it produces. Nobody opens an app to run a step.
     page = st.navigation(
         {
             "": [
@@ -123,11 +121,6 @@ if __name__ == "__main__":
                     "app_pages/sleep_deprivation.py",
                     title="Sleep deprivation",
                     icon=":material/alarm:",
-                ),
-                st.Page(
-                    "app_pages/hmm.py",
-                    title="HMM analysis",
-                    icon=":material/psychology:",
                 ),
             ],
             "Export": [

@@ -91,7 +91,6 @@ def test_leaving_them_out_keeps_every_other_result(unsplit_ds, reload):
     assert slim.sizes["id"] == full.sizes["id"] and slim.sizes["time"] == full.sizes["time"]
     assert set(lc.omitted(slim)) == {"cwt_ridges", "spectra", "cwt_group_scalograms"}
     assert lc.was_omitted(slim, "spectra")
-    assert not lc.was_omitted(slim, "hmm_confidence")
     assert scalograms.stored_group_average_scalograms(slim) == []
 
 
@@ -104,6 +103,20 @@ def test_the_record_follows_what_is_still_missing(unsplit_ds):
     rerun = _with_period_outputs(slim)
     assert not lc.was_omitted(rerun, "spectra")
     assert lc.omitted(lc.keep_record(rerun)) == []
+
+
+def test_a_file_saved_with_hmm_results_still_loads(unsplit_ds, reload):
+    """The HMM was removed. A .nc an earlier version saved with HMM results, and
+    with its HMM confidence left out, loads; the HMM is ignored, and exporting the
+    settings says it was left out."""
+    from clockwork.pipeline.export import config_from_dataset
+
+    old = unsplit_ds.assign(hmm_state=xr.zeros_like(unsplit_ds["activity"], dtype="int8"))
+    old.attrs.update({"hmm_n_states": 4, lc.OMITTED_ATTR: '["spectra", "hmm_confidence"]'})
+    ds = reload(old)
+    assert lc.omitted(ds) == ["spectra"]
+    _, notes = config_from_dataset(ds)
+    assert any("HMM has been removed" in n for n in notes)
 
 
 def test_curation_clears_the_record(unsplit_ds):

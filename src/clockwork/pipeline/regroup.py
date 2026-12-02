@@ -17,8 +17,8 @@ so a group change used to discard them.
   carried over by fly id, as long as every fly in the new set was analysed.
   A change that brings in flies never analysed drops them instead: a NaN for a
   new fly would read as "could not be analysed", which is not what happened;
-- the HMM and the CWT group-averaged scalograms describe groups, not flies (the
-  model is fitted per group or pooled), so they do not survive a group change.
+- the CWT group-averaged scalograms describe groups, not flies, so they do not
+  survive a group change.
 """
 
 from __future__ import annotations
@@ -69,8 +69,6 @@ def carry_over(rebuilt: xr.Dataset, current: xr.Dataset) -> tuple[xr.Dataset, li
         notes.append(period_note)
 
     lost = []
-    if any(str(v).startswith("hmm_") for v in current.data_vars):
-        lost.append("the HMM (its model is fitted per group or pooled across flies)")
     if "cwt_group_average_paths" in current.attrs or "cwt_scalogram_index__table" in current.attrs:
         lost.append("the CWT group-averaged scalograms")
     if any(str(k).startswith("sd_") for k in current.attrs):

@@ -283,7 +283,7 @@ with tab_fresh:
             )
 
         # --- Group definition: which metadata columns define the comparison "group" ---
-        # The chosen columns drive every group-level comparison (period plots, HMM,
+        # The chosen columns drive every group-level comparison (period plots,
         # exports) via the single `group` coord. Candidates auto-exclude id/file/monitor/
         # region and datetime columns (dam_utilities.group_defining_columns). Default =
         # genotype.

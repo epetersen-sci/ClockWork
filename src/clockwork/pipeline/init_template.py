@@ -13,7 +13,6 @@ from pathlib import Path
 
 from clockwork.pipeline.data import CurationConfig, InputsConfig, SplitConfig
 from clockwork.pipeline.experiment import CONFIG_VERSION, OutputsConfig, metadata_columns
-from clockwork.pipeline.hmm import PRESETS
 from clockwork.pipeline.period import PeriodConfig
 from clockwork.pipeline.sleep import SleepConfig
 
@@ -100,7 +99,6 @@ def init_text(out: Path, metadata=None, monitors=None) -> str:
             "",
         ]
     phase = "DD" if boundary else "full"
-    hmm_phase = "LD" if boundary else "full"
     lines += [
         "analyses:                     # an analysis that is absent does not run",
         "  period:",
@@ -118,9 +116,6 @@ def init_text(out: Path, metadata=None, monitors=None) -> str:
         f"    # threshold_seconds: {sleep['threshold_seconds'].default}",
         f"    # short_max_minutes: {sleep['short_max_minutes'].default:g}",
         f"    # intermediate_max_minutes: {sleep['intermediate_max_minutes'].default:g}",
-        "  # hmm:                       # slow: minutes to hours, faster with a GPU",
-        f"  #   preset: improved        # {' | '.join(PRESETS)}",
-        f"  #   phase: {hmm_phase}",
         "",
         "outputs:",
         f"  dir: {OutputsConfig.model_fields['dir'].default}",

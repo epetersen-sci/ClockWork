@@ -17,7 +17,6 @@ import xarray as xr
 
 from clockwork.pipeline.data import CurationConfig, GroupsConfig, InputsConfig, SplitConfig
 from clockwork.pipeline.experiment import CONFIG_VERSION, Analyses, ExperimentConfig, dump_yaml
-from clockwork.pipeline.hmm import HmmConfig
 from clockwork.pipeline.period import PeriodConfig
 from clockwork.pipeline.sleep import SleepConfig
 
@@ -39,7 +38,6 @@ def config_from_dataset(ds: xr.Dataset) -> tuple[ExperimentConfig, list[str]]:
             "the metadata file and the monitor folder."
         )
     period = PeriodConfig.from_attrs(attrs, coords=list(ds.coords))
-    hmm = HmmConfig.from_attrs(attrs)
     for name, label in (
         ("phase_shift_", "Phase shift"),
         ("sd_", "Sleep deprivation"),
@@ -47,6 +45,11 @@ def config_from_dataset(ds: xr.Dataset) -> tuple[ExperimentConfig, list[str]]:
     ):
         if any(str(k).startswith(name) for k in attrs):
             notes.append(f"{label} was run on this dataset; it is GUI-only, so it is not in this file.")
+    if any(str(k).startswith("hmm_") for k in attrs):
+        notes.append(
+            "An HMM was run on this dataset by an earlier ClockWork. The HMM has been "
+            "removed, so it is not in this file."
+        )
     config = ExperimentConfig(
         clockwork_config=CONFIG_VERSION,
         experiment=str(attrs["experiment_name"]) if attrs.get("experiment_name") else None,
@@ -54,7 +57,7 @@ def config_from_dataset(ds: xr.Dataset) -> tuple[ExperimentConfig, list[str]]:
         groups=GroupsConfig.from_attrs(attrs),
         curation=CurationConfig.from_attrs(attrs),
         split=SplitConfig.from_attrs(attrs),
-        analyses=Analyses(period=period, sleep=SleepConfig.from_attrs(attrs), hmm=hmm),
+        analyses=Analyses(period=period, sleep=SleepConfig.from_attrs(attrs)),
     )
     return config, notes
 

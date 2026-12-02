@@ -14,7 +14,7 @@ Shape, everywhere
 - **Group** sheets are GraphPad grouped tables: one row per bin or measure, and a
   ``Mean | SD | N`` block of columns per group, groups alphabetical. ``N`` counts the
   flies with a value — a fly with nothing measured is not a zero.
-- **Missing is blank.** The sleep and HMM masks' ``-1`` (not measured) and every NaN
+- **Missing is blank.** The sleep masks' ``-1`` (not measured) and every NaN
   become empty cells; the workbook is for reading and checking, not for rebuilding
   the raw data.
 - **Lighting epochs are separate sheets** (``Per fly - LD``, ``Per fly - DD``). Time-of-
@@ -251,7 +251,7 @@ def per_minute(view, var):
     """One row per minute (``Minute``, ``Day``, ``ZT (h)``), one column per fly,
     cut to the minutes the view covers. ``-1`` (not measured) and NaN are blank."""
     da = view[var].transpose("time", "id")
-    if var in dam_utilities.MASK_VARS_WITH_MISSING_SENTINEL or var == "hmm_state":
+    if var in dam_utilities.MASK_VARS_WITH_MISSING_SENTINEL:
         da = da.where(da >= 0)
     frame = da.to_pandas()
     frame.columns = [str(c) for c in frame.columns]
@@ -611,56 +611,8 @@ def build_scalograms(ds, options):
 
 
 # ---------------------------------------------------------------------------
-# HMM, sleep deprivation, phase shift, ultradian, sleep-state wavelets
+# Sleep deprivation, phase shift, ultradian, sleep-state wavelets
 # ---------------------------------------------------------------------------
-
-
-def build_hmm(ds, options):
-    from clockwork.core.hmm_models import (
-        STATE_NAMES_4,
-        get_hmm_zt_fractions,
-        load_hmm_config_from_attrs,
-        state_occupancy_table,
-    )
-
-    sheets = Sheets()
-    cfg = load_hmm_config_from_attrs(ds)
-    n_states = cfg.n_states if cfg is not None else int(np.nanmax(ds["hmm_state"].values)) + 1
-    names = list(STATE_NAMES_4[:n_states]) if n_states <= 4 else [f"S{i}" for i in range(n_states)]
-    occ = _with_ids(state_occupancy_table(ds, n_states=n_states))
-    # The HMM is fitted on ONE epoch and marks every other minute -1, which the
-    # binning leaves out; the master is used, never a NaN-masked epoch view, whose
-    # NaN would read as "not in this state".
-    zt = get_hmm_zt_fractions(ds, bin_size_minutes=options.bin_minutes, n_states=n_states)
-    group_of = dam_utilities.fly_group_map(ds, default="All flies")
-    zt = zt.rename(columns={"id": "ID"})
-    zt["Group"] = zt["ID"].map(lambda f: group_of.get(f, "All flies"))
-    zt["ID"] = zt["ID"].astype(str)
-    zt["zt_hours"] = dam_utilities.zt_bin_to_hours(zt["zt_bin_minute"], options.bin_minutes)
-    _note_zt_labels(sheets, options)
-    if options.per_fly:
-        sheets.add("Occupancy per fly", occ)
-        for name in names:
-            sheets.add(f"{name} ZT per fly", per_fly_wide(zt, value_col=f"{name}_pct", group_means=False))
-        if options.per_minute:
-            sheets.add("States per minute", per_minute(ds, "hmm_state"))
-    if options.group:
-        sheets.add("Occupancy group", grouped(occ, names))
-    from clockwork.core import group_stats
-
-    for name in names:
-        _compare(sheets, options, occ, name, group_stats.WELCH, f"{name} occupancy (%)")
-        for name in names:
-            sheets.add(
-                f"{name} ZT group",
-                zt_group_summary_table(zt.rename(columns={"Group": "group"}), f"{name}_pct", options.bin_minutes),
-            )
-    sheets.note("Occupancy", "% of the fitted minutes in each state")
-    sheets.note("ZT sheets", "fraction of each bin's fitted minutes in the state (0-1)")
-    if options.per_minute and options.per_fly:
-        sheets.note("States per minute", ", ".join(f"{i} = {n}" for i, n in enumerate(names)) + "; blank not fitted")
-    sheets.note("Epoch", str(ds.attrs.get("hmm_phase", "")), section="HMM")
-    return sheets
 
 
 def build_sleep_deprivation(ds, options):
@@ -982,8 +934,6 @@ ANALYSES = (
     Analysis("cwt_ridges", "CWT over time", _ridges_missing, build_cwt_ridges, (*_COMMON, "analyses.period")),
     Analysis("scalograms", "CWT group scalograms", _scalograms_missing, build_scalograms,
              (*_COMMON, "analyses.period")),
-    Analysis("hmm", "HMM", _need(lambda d: "hmm_state" in d, "The HMM has not been run."),
-             build_hmm, (*_COMMON, "analyses.sleep", "analyses.hmm")),
     Analysis("sleep_deprivation", "Sleep deprivation",
              _need(lambda d: "sd_baseline_sleep" in d, "Sleep deprivation has not been run."),
              build_sleep_deprivation, (*_COMMON, "analyses.sleep"), attr_prefixes=("sd_",)),

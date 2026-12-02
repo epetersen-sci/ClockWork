@@ -58,8 +58,8 @@ def _apply_regroup(chosen):
     *Reset to all groups* quietly put the old grouping back.
 
     The flies' own work (curation, the split, sleep, period results) carries
-    over (``_replace_working_dataset``); what describes the old GROUPS (the HMM,
-    the CWT group averages) does not, and every derived cache is cleared, since
+    over (``_replace_working_dataset``); what describes the old GROUPS (the CWT
+    group averages) does not, and every derived cache is cleared, since
     ``group`` feeds every group-level comparison, plot and export.
     """
     ds_full = st.session_state.get("dataset_full")
@@ -124,7 +124,6 @@ _ANALYSIS_NAMES = {
     "autocorrelation": "autocorrelation",
     "cwt": "CWT",
     "mesa": "MESA",
-    "hmm": "HMM",
     "sleep_deprivation": "sleep deprivation",
     "phase_shift": "phase shift",
 }
@@ -144,8 +143,6 @@ def _undone_by_a_group_change(current, full):
         return []
     undone = []
     ran = {k for k, v in detect_analyses(current).items() if v}
-    if "hmm" in ran:
-        undone.append("**the HMM**: its model was fitted per group or pooled across flies")
     if "cwt_group_average_paths" in current.attrs:
         undone.append("**the CWT group-averaged scalograms**")
     for key in ("sleep_deprivation", "phase_shift"):
@@ -220,7 +217,7 @@ if _regroup_candidates:
             "Groups are built by joining one or more metadata columns with `-`. "
             "Changing them **re-derives the `group` coord in place**. Curation, the "
             "LD/DD split, sleep and each fly's period results carry over; results "
-            "that describe whole groups (the HMM, CWT group averages) do not."
+            "that describe whole groups (the CWT group averages) do not."
         )
         _chosen = st.multiselect(
             "Metadata columns that define a group",
