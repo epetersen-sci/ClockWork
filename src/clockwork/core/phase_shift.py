@@ -28,25 +28,16 @@ Because step 2 makes no assumption about the slope, the same code handles a puls
 given during LD entrainment (pre-pulse slope ~1440) and one given during DD
 free-run (pre-pulse slope = the endogenous period). No LD/DD fork.
 
-Measured accuracy — why ``peak`` is the default
+Validation status — why ``peak`` is the default
 -----------------------------------------------
-Scored by injecting a KNOWN shift into real §2c-cohort flies and asking each method
-to recover it (6 flies x 6 shift magnitudes; see ``tests/test_phase_shift.py``):
-
-===========  ============  ============  ==============  ==========
-method       median error  90th pct      worst           abstained
-===========  ============  ============  ==============  ==========
-``peak``     ~1 min        ~8 min        ~60 min         0
-``onset``    ~3 min        ~170 min      ~590 min        8 / 36
-===========  ============  ============  ==============  ==========
-
-Both are accurate in the typical case; they differ in the TAIL. Onset detection on
-1-minute DAM data is intrinsically fragile — the trace is a sparse spike train, so
-the "first rise of the active phase" is a much less well-defined feature than the
-peak of a smoothed hump, and when the day-to-day chain latches onto the wrong
-feature the resulting shift is confidently wrong. Prefer ``peak`` unless there is a
-specific reason to want the onset convention, and check an actogram if you use
-``onset``. The onset calibrations are PROVISIONAL (see ``calibrations.py``).
+Neither method has yet been validated against known shifts, and the per-fly
+analysis is hidden in the app until it has. ``peak`` is the default because onset
+detection on 1-minute DAM data is intrinsically fragile — the trace is a sparse
+spike train, so the "first rise of the active phase" is a much less well-defined
+feature than the peak of a smoothed hump, and when the day-to-day chain latches
+onto the wrong feature the resulting shift is confidently wrong. Check an actogram
+if you use ``onset``. The onset calibrations are PROVISIONAL (see
+``calibrations.py``).
 
 Two deliberate departures from ``peakphaseplot.m``
 --------------------------------------------------
@@ -1722,24 +1713,13 @@ def compute_group_phase_difference(
     day 0 (before any pulse could act) is a baseline offset between the cohorts, not
     a shift.
 
-    Concordance with SCAMP, and the first-day caveat
-    ------------------------------------------------
-    Validated against the lab's own ``peakphaseplot.m`` exports for this protocol
-    (3 genotypes x 2 pulse intensities x 6 days; see ``tests/test_phase_shift.py``):
-    from day 1 onward the two agree to a **median of 2 min, worst case 12 min**.
-
-    **Day 0 is the exception and should not be trusted** — there the two disagree by
-    1.1-1.7 h. The cause is the zero-phase Butterworth filter: ``filtfilt`` pads the
-    start of the record, so the first day's smoothed peak sits on synthetic padding
-    rather than on measured behavior, and its position is not well determined. This
-    is inherent to the smoothing, not a difference in bookkeeping. Day 0 is normally
-    a pre-pulse baseline day anyway, so it carries no shift information; the
-    ``filter_edge`` column flags it.
-
-    Note also that SCAMP reports peak times from MIDNIGHT of the start date whereas
-    ``peak_hours`` here is measured from ``start_datetime`` (ZT0). Absolute peak
-    times therefore differ by that offset (9 h for a 09:00 lights-on); the phase
-    DIFFERENCES this function returns are unaffected.
+    The first-day caveat
+    --------------------
+    **Day 0 should not be trusted.** The zero-phase Butterworth filter (``filtfilt``)
+    pads the start of the record, so the first day's smoothed peak sits on synthetic
+    padding rather than on measured behavior, and its position is not well
+    determined. Day 0 is normally a pre-pulse baseline day anyway, so it carries no
+    shift information; the ``filter_edge`` column flags it.
 
     Parameters
     ----------

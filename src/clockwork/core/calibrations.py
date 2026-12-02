@@ -514,15 +514,9 @@ DEFAULT_PHASE_SHIFT_PEAK_DISTANCE_HOURS = 12.0
 #                way: at 1-minute resolution a quiet-but-alive fly has ~100 nonzero
 #                minutes per day with no run of consecutive above-threshold minutes
 #                longer than ~5, so no "N minutes above a level" rule could fire.
-#                0.75 was then SELECTED AGAINST GROUND TRUTH — a sweep over
-#                (threshold_frac x smooth_minutes) scored by how well a known
-#                injected shift is recovered across 6 flies x 6 shift magnitudes on
-#                the §2c cohort (see tests/test_phase_shift.py). Caveat that matters:
-#                that is ONE cohort with ONE waveform shape, and while the median
-#                error at this setting is ~2 min, the TAIL is poor (~10% of cases off
-#                by >2.5 h, worst ~10 h) — see the method comparison in the module
-#                docstring. Onset is the non-default method for this reason. Verify
-#                against an actogram before trusting onset numbers.
+#                0.75 has not yet been validated against known shifts. Onset is the
+#                non-default method for this reason. Verify against an actogram
+#                before trusting onset numbers.
 DEFAULT_PHASE_SHIFT_ONSET_THRESHOLD_FRAC = 0.75
 
 # DEFAULT_PHASE_SHIFT_ONSET_SMOOTH_MINUTES

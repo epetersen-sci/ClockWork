@@ -430,6 +430,16 @@ def test_the_page_stops_cleanly_without_a_pulse_column(app, master_ds):
     assert any("pulse_datetime" in e.value for e in at.error)
 
 
+def test_the_per_fly_reference_is_not_offered(app, pulse_ds):
+    """The per-fly (own pre-pulse rhythm) reference is hidden until it is validated.
+    The page runs the control comparison and offers no way to pick the other."""
+    at = app(ds=pulse_ds, page="phase_shift")
+    assert not at.exception
+    assert not any("pre-pulse rhythm" in str(o) for r in at.radio for o in r.options)
+    assert not any("Onset regression" in str(o) for r in at.radio for o in r.options)
+    assert any("Run Group Phase Comparison" in b.label for b in at.button)
+
+
 @pytest.mark.parametrize("view", ["Difference from control", "Peak time"])
 def test_phase_over_time_draws_either_view(app, pulse_ds, view):
     """Phase over Time draws the difference from the control or the peak clock
