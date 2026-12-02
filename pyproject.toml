@@ -18,7 +18,7 @@ name = "clockwork-sci"
 version = "0.1.0"
 description = "Analysis of Drosophila Activity Monitor (DAM) data: circadian period, sleep, sleep states, phase shifts and sleep deprivation."
 readme = "README.md"
-license = "MIT"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "Nicholas Petersen" }]
 # 3.11: scipy >= 1.17 and astropy >= 7.2 both require it, and the numbers

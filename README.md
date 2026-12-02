@@ -368,4 +368,5 @@ If the example data is used for anything other than learning ClockWork, cite:
 > dysfunction. *Current Biology* 35(22):5443–5459.
 > <https://doi.org/10.1016/j.cub.2025.09.063>
 
-ClockWork is released under the license in [LICENSE](LICENSE).
+ClockWork is free software, released under the GNU General Public License
+v3.0 or later. The full terms are in [LICENSE](LICENSE).
