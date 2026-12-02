@@ -12,6 +12,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  public-files:
+    # Internal notes are kept out of this public repository by .gitignore. This
+    # fails if one is tracked, or if any commit in a pull request touched one
+    # (merging would publish that commit). See ci/check_public_files.py.
+    name: public files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check
+        run: >-
+          python3 ci/check_public_files.py
+          ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '' }}
+
   check:
     name: test (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.deps }} deps)
     runs-on: ${{ matrix.os }}
