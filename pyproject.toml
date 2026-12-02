@@ -10,12 +10,16 @@
 #   python -m pytest
 
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=69", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "clockwork-sci"
-version = "0.1.0"
+# The version comes from the git tag (setuptools-scm; see [tool.setuptools_scm]
+# below): tagging v0.2.0 is what makes 0.2.0. Between tags it reads like
+# 0.2.1.dev3+g1a2b3c4 (3 commits after v0.2.0, at commit 1a2b3c4), and that
+# string is what the QC report and every Excel export record.
+dynamic = ["version"]
 description = "Analysis of Drosophila Activity Monitor (DAM) data: circadian period, sleep, sleep states, phase shifts and sleep deprivation."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -101,6 +105,11 @@ clockwork = "clockwork.cli:main"
 
 [project.urls]
 Repository = "https://github.com/epetersen-sci/ClockWork"
+
+[tool.setuptools_scm]
+# Defaults otherwise: tags look like v0.2.0. A GitHub "Download ZIP" has no .git,
+# so .git_archival.txt (filled in by git archive, see .gitattributes) carries the
+# commit and tag instead.
 
 [tool.setuptools.packages.find]
 where = ["src"]

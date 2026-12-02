@@ -1,0 +1,103 @@
+name: Release
+
+# Two ways in:
+#   - "Run workflow" (Actions tab -> Release): a dry run that uploads the current
+#     commit to TestPyPI as a dev version such as 0.1.dev175.
+#   - Publishing a GitHub Release tagged vX.Y.Z: uploads X.Y.Z to PyPI.
+# Uploads use PyPI Trusted Publishing: PyPI trusts this file, in this repository,
+# running in the named environment, so no password or API token is stored here.
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history and tags: setuptools-scm reads the version from the tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Build
+        env:
+          # PyPI and TestPyPI refuse "local" versions (the +g1a2b3c4 commit
+          # suffix), so a dry run from an untagged commit uploads as 0.1.devN.
+          SETUPTOOLS_SCM_OVERRIDES_FOR_CLOCKWORK_SCI: '{local_scheme = "no-local-version"}'
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+          ls -l dist
+
+      - name: A release must build exactly its tag's version
+        if: github.event_name == 'release'
+        run: |
+          wheel=$(ls dist/*.whl)
+          version=$(basename "$wheel" | cut -d- -f2)
+          echo "tag ${GITHUB_REF_NAME}, built ${version}"
+          test "v${version}" = "${GITHUB_REF_NAME}"
+
+      - name: Install the wheel and run it
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv wheel-env
+          wheel-env/bin/python -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          wheel-env/bin/clockwork --version
+          wheel-env/bin/python -c "import clockwork.core.periodograms, clockwork.scamp_export, clockwork.app"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  testpypi:
+    name: upload to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/clockwork-sci
+    permissions:
+      id-token: write   # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          # Re-running the dry run on the same commit rebuilds the same dev
+          # version, which TestPyPI already has: skip it instead of failing.
+          skip-existing: true
+
+  pypi:
+    name: upload to PyPI
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/clockwork-sci
+    permissions:
+      id-token: write   # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1

@@ -9,7 +9,7 @@ shifts after a light pulse, and sleep deprivation.
 ClockWork was written for the people who run the experiments. It is used
 through an app in a web browser, and no programming is needed.
 
-![Double-plotted actograms of a control and an Opa1 knockdown line from the example data. LD days are orange and DD days are blue.](docs/images/actograms.png)
+![Double-plotted actograms of a control and an Opa1 knockdown line from the example data. LD days are orange and DD days are blue.](https://raw.githubusercontent.com/epetersen-sci/ClockWork/main/docs/images/actograms.png)
 
 ## Contents
 
@@ -116,7 +116,7 @@ case, each row is one monitor.
 
 The easiest way to make one is to copy an example and change it. This is the
 metadata file for the example data,
-[`example_data/metadata.xlsx`](example_data/metadata.xlsx):
+[`example_data/metadata.xlsx`](https://github.com/epetersen-sci/ClockWork/blob/main/example_data/metadata.xlsx):
 
 | Monitor | start_datetime | stop_datetime | first_DD_day | genotype | temperature |
 |---|---|---|---|---|---|
@@ -192,7 +192,7 @@ page.
 
 For phase-shift experiments, the metadata file also records when each group
 received a light pulse and how long it lasted. An example is in
-[`example_data/metadata_light_pulse.xlsx`](example_data/metadata_light_pulse.xlsx).
+[`example_data/metadata_light_pulse.xlsx`](https://github.com/epetersen-sci/ClockWork/blob/main/example_data/metadata_light_pulse.xlsx).
 Unpulsed controls have a blank `pulse_datetime` and a `pulse_duration` of 0.
 
 ---
@@ -223,11 +223,11 @@ Sleep** are independent of each other, so only the ones needed have to be run.
 
 ## Example analysis
 
-The [`example_data`](example_data/) folder holds a complete experiment: six
+The [`example_data`](https://github.com/epetersen-sci/ClockWork/tree/main/example_data) folder holds a complete experiment: six
 monitors, 192 flies, one genotype per monitor, recorded for 3 days in LD and
 then 9 days in DD. The recordings are from Richhariya et al. (2025) and are
 included with the authors' permission;
-[`example_data/README.md`](example_data/README.md) describes the genotypes.
+[`example_data/README.md`](https://github.com/epetersen-sci/ClockWork/blob/main/example_data/README.md) describes the genotypes.
 
 To download it, click the green **Code** button at the top of this page, choose
 **Download ZIP**, and unzip the file. The data is in
@@ -290,7 +290,7 @@ both use this result, so run it before visiting them.
 The first plot shows the percentage of each half hour spent asleep across the
 day:
 
-![Percent of time asleep across the LD day for dsmcherry and dsOpa1(67159) flies](docs/images/sleep_profile.png)
+![Percent of time asleep across the LD day for dsmcherry and dsOpa1(67159) flies](https://raw.githubusercontent.com/epetersen-sci/ClockWork/main/docs/images/sleep_profile.png)
 
 ZT 0 is lights on and ZT 12 is lights off. The shaded band is the standard error
 across flies. Both genotypes show a long midday siesta, little sleep in the
@@ -313,7 +313,7 @@ methods, and click **Run analysis**.
 Open the **Periodograms** tab. A periodogram shows how strongly each period
 length is present in the activity; each line is the average for one group:
 
-![Group-averaged Lomb-Scargle periodograms for the six example genotypes](docs/images/ls_periodogram.png)
+![Group-averaged Lomb-Scargle periodograms for the six example genotypes](https://raw.githubusercontent.com/epetersen-sci/ClockWork/main/docs/images/ls_periodogram.png)
 
 Four genotypes have a sharp peak near 24 hours, so their flies share a strong
 rhythm. The two `+Ldhmut` *Opa1* lines have no real peak, because nearly all of
@@ -369,4 +369,4 @@ If the example data is used for anything other than learning ClockWork, cite:
 > <https://doi.org/10.1016/j.cub.2025.09.063>
 
 ClockWork is free software, released under the GNU General Public License
-v3.0 or later. The full terms are in [LICENSE](LICENSE).
+v3.0 or later. The full terms are in [LICENSE](https://github.com/epetersen-sci/ClockWork/blob/main/LICENSE).

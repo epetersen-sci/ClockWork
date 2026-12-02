@@ -97,6 +97,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history and tags: setuptools-scm reads the version from the
+          # latest tag, and a shallow clone has none.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
