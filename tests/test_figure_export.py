@@ -192,6 +192,16 @@ class TestTheButtonReallyWritesFiles:
         at, _, _ = clicked
         assert any("Graph Exports_exp8" in s.value for s in at.success)
 
+    def test_the_confirmation_stays_on_its_own_page(self, app, master_ds, tmp_path):
+        """Every page shares the button's key, so the note used to follow you to the
+        next page and sit under figures it did not save."""
+        at = app(ds=self._loaded(master_ds, tmp_path, name="notes"), page="sleep_activity")
+        at.button(key="save_page_figures").click().run()
+        assert any("Graph Exports_notes" in s.value for s in at.success)
+
+        at.switch_page("app_pages/export_data.py").run()
+        assert not any("Graph Exports_notes" in s.value for s in at.success)
+
     def test_renaming_the_experiment_moves_the_output(self, app, master_ds, tmp_path):
         """Ties the two fixes together: the name is editable after load, and the
         figures follow it."""

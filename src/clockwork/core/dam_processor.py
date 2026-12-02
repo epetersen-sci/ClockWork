@@ -40,6 +40,18 @@ from clockwork.core.import_diagnostics import ImportIssue, MetadataError
 # omitting it used to surface as a bare KeyError three steps downstream.
 REQUIRED_METADATA_COLUMNS = ("Monitor", "start_datetime", "stop_datetime", "genotype")
 
+
+def parse_metadata_datetimes(values, errors="raise"):
+    """Parse a metadata date/time column ("1/15/25 9AM", "1/15/2025 9:00", ...).
+
+    Each cell is read on its own (``format="mixed"``), month first, which is what
+    pandas falls back to anyway when one spreadsheet column holds text it cannot
+    fit to a single format. Saying so explicitly gives the same timestamps
+    without pandas' "Could not infer format" warning on every import. Values that
+    are already datetimes pass through unchanged.
+    """
+    return pd.to_datetime(values, format="mixed", errors=errors)
+
 # The ten leading columns of a raw DAM file; everything after them is a channel.
 _DAM_FIXED_COLUMNS = [
     "index",
@@ -319,7 +331,7 @@ class MetadataProcessor:
         ):
             if col not in meta_df.columns:
                 continue
-            parsed = pd.to_datetime(meta_df[col], errors="coerce")
+            parsed = parse_metadata_datetimes(meta_df[col], errors="coerce")
             bad = parsed.isna()
             if allow_blank:
                 bad &= meta_df[col].notna() & (meta_df[col].astype(str).str.strip() != "")
@@ -334,8 +346,8 @@ class MetadataProcessor:
                     f"value(s): {', '.join(values)}.",
                 )
 
-        starts = pd.to_datetime(meta_df["start_datetime"])
-        stops = pd.to_datetime(meta_df["stop_datetime"])
+        starts = parse_metadata_datetimes(meta_df["start_datetime"])
+        stops = parse_metadata_datetimes(meta_df["stop_datetime"])
         reversed_rows = stops <= starts
         if reversed_rows.any():
             rows = [int(i) + 2 for i in meta_df.index[reversed_rows][:10]]
@@ -432,10 +444,10 @@ class MetadataProcessor:
         print(f"INFO: Will analyze {len(meta_df)} fly/channel combinations.")
 
         # Ensure correct column types
-        meta_df["start_datetime"] = pd.to_datetime(meta_df["start_datetime"])
-        meta_df["stop_datetime"] = pd.to_datetime(meta_df["stop_datetime"])
+        meta_df["start_datetime"] = parse_metadata_datetimes(meta_df["start_datetime"])
+        meta_df["stop_datetime"] = parse_metadata_datetimes(meta_df["stop_datetime"])
         if "first_DD_day" in meta_df.columns:
-            meta_df["first_DD_day"] = pd.to_datetime(meta_df["first_DD_day"])
+            meta_df["first_DD_day"] = parse_metadata_datetimes(meta_df["first_DD_day"])
         # Light-pulse (phase-shift) columns are optional; a blank cell means "this
         # group got no pulse" and must stay NaN rather than becoming a real time.
         if "pulse_duration_min" in meta_df.columns:
@@ -533,15 +545,15 @@ class MetadataProcessor:
                 )
             )
 
-        metadata_df["start_datetime"] = pd.to_datetime(metadata_df["start_datetime"])
-        metadata_df["stop_datetime"] = pd.to_datetime(metadata_df["stop_datetime"])
+        metadata_df["start_datetime"] = parse_metadata_datetimes(metadata_df["start_datetime"])
+        metadata_df["stop_datetime"] = parse_metadata_datetimes(metadata_df["stop_datetime"])
         metadata_df["region_id"] = metadata_df["region_id"].astype(int)
 
         # CT0 (first_DD_day) should fall at the ZT0 clock time (start_datetime):
         # time-of-day profiles bin DD on the same 24 h grid as LD. Not an
         # exclusion — flag each (Monitor, start) whose DD start is off that grid.
         if "first_DD_day" in metadata_df.columns:
-            _dd = pd.to_datetime(metadata_df["first_DD_day"], errors="coerce")
+            _dd = parse_metadata_datetimes(metadata_df["first_DD_day"], errors="coerce")
             _off_min = (
                 (_dd - metadata_df["start_datetime"]).dt.total_seconds() / 60.0
             ).round() % 1440

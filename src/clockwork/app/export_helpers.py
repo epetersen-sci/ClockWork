@@ -134,6 +134,13 @@ def _remember(key, message):
     st.session_state[f"_saved_note_{key}"] = message
 
 
+def forget_saved_note(key):
+    """Drop the remembered confirmation for ``key``, if there is one."""
+    import streamlit as st
+
+    st.session_state.pop(f"_saved_note_{key}", None)
+
+
 def _show_remembered(key):
     """Redraw the remembered confirmation, if this button has one."""
     import streamlit as st

@@ -275,7 +275,7 @@ def split_activity_dataframe(
     if "first_DD_day" not in df_metadata.columns or "id" not in df_metadata.columns:
         raise ValueError("df_metadata must contain 'first_DD_day' and 'id' columns.")
 
-    df_metadata["first_DD_day"] = pd.to_datetime(df_metadata["first_DD_day"])
+    df_metadata["first_DD_day"] = dam_processor.parse_metadata_datetimes(df_metadata["first_DD_day"])
     id_metadata = df_metadata.set_index("id")
 
     ld_data = pd.DataFrame()
@@ -343,7 +343,7 @@ def trim_first_dd_day(dd_data: pd.DataFrame, metadata: pd.DataFrame) -> pd.DataF
         raise ValueError("dd_data must have a DatetimeIndex.")
 
     metadata = metadata.copy()
-    metadata["first_DD_day"] = pd.to_datetime(metadata["first_DD_day"])
+    metadata["first_DD_day"] = dam_processor.parse_metadata_datetimes(metadata["first_DD_day"])
     id_meta = metadata.set_index("id")
 
     trimmed = dd_data.copy()
@@ -400,8 +400,8 @@ def convert_to_relative_time(dam_data: pd.DataFrame, metadata: pd.DataFrame = No
         )
 
     meta = metadata.copy()
-    meta["start_datetime"] = pd.to_datetime(meta["start_datetime"])
-    meta["stop_datetime"] = pd.to_datetime(meta["stop_datetime"])
+    meta["start_datetime"] = dam_processor.parse_metadata_datetimes(meta["start_datetime"])
+    meta["stop_datetime"] = dam_processor.parse_metadata_datetimes(meta["stop_datetime"])
     id_meta = meta.set_index("id")
 
     per_fly_arrays = {}
@@ -1086,7 +1086,7 @@ def create_xarray_dataset(dam_data: pd.DataFrame, metadata: pd.DataFrame, group_
         # `pulse_datetime` (what pulse_minute is derived from), and pulse_time holds
         # the ZT it resolves to ("ZT21"), so grouping and the PRC's x axis read the
         # same whichever way the pulse was written.
-        _starts = pd.to_datetime(metadata["start_datetime"]).to_numpy()
+        _starts = dam_processor.parse_metadata_datetimes(metadata["start_datetime"]).to_numpy()
         _pulse_text, _pulse_dt = [], []
         for _v, _start in zip(metadata["pulse_time"].to_numpy(), _starts):
             _ts = _pulse_datetime(_v)

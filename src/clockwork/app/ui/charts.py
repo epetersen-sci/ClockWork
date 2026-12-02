@@ -136,7 +136,25 @@ def _record(fig, name):
     drawn.append((filename, fig))
 
 
-def save_figures_button(ds=None, *, key="save_page_figures", subfolder=None):
+#: Key of the "Save the N figures on this page" button the router draws on every page.
+SAVE_PAGE_FIGURES_KEY = "save_page_figures"
+_FIGURES_PAGE_KEY = "_save_page_figures_page"
+
+
+def forget_figures_note_on_page_change(page_id):
+    """Clear "Saved N PNG file(s) to ..." when the user moves to another page.
+
+    Every page shares one button key, so without this the note from one page's
+    figures follows you to the next and sits under figures it does not describe.
+    The rerun a click causes stays on the same page, so the note still survives
+    that, which is what it is remembered for.
+    """
+    if st.session_state.get(_FIGURES_PAGE_KEY) != page_id:
+        export_helpers.forget_saved_note(SAVE_PAGE_FIGURES_KEY)
+    st.session_state[_FIGURES_PAGE_KEY] = page_id
+
+
+def save_figures_button(ds=None, *, key=SAVE_PAGE_FIGURES_KEY, subfolder=None):
     """Render "Save the N figures on this page" — or nothing, if none were drawn.
 
     Rendered by the entry point after the page body, so every page offers it in the
