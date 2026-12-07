@@ -203,8 +203,14 @@ def _posthoc(samples, family):
     """The pairwise p-value matrix, rows and columns in ``samples`` order."""
     import scikit_posthocs as sp
 
+    from clockwork.core import games_howell_split
+
     long = _long(samples)
-    if family == WELCH:
+    split = games_howell_split.SPLIT_SF.get()
+    if family == WELCH and split is not None:
+        # The app spreading the pairs over worker processes: the same p-values.
+        mat = games_howell_split.pvalue_matrix(long, "value", "group", sf=split)
+    elif family == WELCH:
         mat = sp.posthoc_games_howell(long, val_col="value", group_col="group")
     else:
         mat = sp.posthoc_dunn(long, val_col="value", group_col="group", p_adjust="holm")
