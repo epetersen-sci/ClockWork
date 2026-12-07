@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from clockwork.app.ui import stats_runs
+from clockwork.core import games_howell_split
 from clockwork.core import group_stats as gs
 
 COLUMNS = ["All Day", "Day Only", "Night Only"]
@@ -106,6 +107,10 @@ def test_results_are_reused(fake_st, monkeypatch):
     assert calls == COLUMNS + ["All Day"]
 
 
+@pytest.mark.skipif(
+    not games_howell_split.matches_installed(),
+    reason="the pairs are split only with the scikit-posthocs release the split is copied from",
+)
 def test_worker_processes_give_the_same_results_with_progress(fake_st, monkeypatch):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
 
@@ -183,7 +188,7 @@ def test_control_comparisons_pass_through_and_skip_the_progress_bar(fake_st, mon
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
     pf = _per_fly(k=5)
     order = sorted(pf["Group"].unique())
-    control = {g: order[0] for g in order[1:]}
+    control = dict.fromkeys(order[1:], order[0])
     got = stats_runs.compare_columns(
         pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS,
         control=control, control_label="G00",

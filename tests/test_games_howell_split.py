@@ -14,6 +14,13 @@ import scikit_posthocs as sp
 from clockwork.core import games_howell_split as ghs
 from clockwork.core import group_stats as gs
 
+#: The copy is exact only against the release it was copied from; with another
+#: installed (CI's minimum-dependency job has 0.17.1) group_stats does not use it.
+same_release = pytest.mark.skipif(
+    not ghs.matches_installed(),
+    reason=f"scikit-posthocs is not the {ghs.COPIED_FROM} series the split is copied from",
+)
+
 
 def _long(seed, k, n_lo=3, n_hi=25):
     rng = np.random.default_rng(seed)
@@ -31,6 +38,7 @@ def _chunked(q, k, df, size=7):
     )
 
 
+@same_release
 @pytest.mark.parametrize("seed,k", [(0, 3), (1, 5), (2, 12), (3, 20)])
 def test_identical_to_scikit_posthocs(seed, k):
     long = _long(seed, k)
@@ -40,6 +48,7 @@ def test_identical_to_scikit_posthocs(seed, k):
         pd.testing.assert_frame_equal(got, ref, check_exact=True)
 
 
+@same_release
 def test_constant_groups_identical_including_nan():
     long = pd.DataFrame(
         {"group": ["a"] * 3 + ["b"] * 3 + ["c"] * 3, "value": [1.0] * 6 + [1.0, 2.0, 3.0]}
@@ -50,6 +59,7 @@ def test_constant_groups_identical_including_nan():
     pd.testing.assert_frame_equal(got, ref, check_exact=True)
 
 
+@same_release
 def test_group_stats_uses_it_only_when_split_is_set():
     long = _long(4, 6)
     samples = {g: d["value"].to_numpy() for g, d in long.groupby("group", sort=False)}
@@ -68,3 +78,21 @@ def test_group_stats_uses_it_only_when_split_is_set():
         ghs.SPLIT_SF.reset(token)
     assert calls == [15]
     pd.testing.assert_frame_equal(split_result, plain, check_exact=True)
+
+
+def test_another_scikit_posthocs_release_is_called_directly(monkeypatch):
+    """With a release the lines were not copied from, scikit-posthocs itself runs,
+    split or not, so the numbers are exactly the installed library's."""
+    monkeypatch.setattr(ghs, "matches_installed", lambda: False)
+    long = _long(5, 6)
+    samples = {g: d["value"].to_numpy() for g, d in long.groupby("group", sort=False)}
+    calls = []
+    token = ghs.SPLIT_SF.set(lambda q, k, df: calls.append(len(q)) or ghs.sf_chunk(q, k, df))
+    try:
+        got = gs._posthoc(samples, gs.WELCH)
+    finally:
+        ghs.SPLIT_SF.reset(token)
+    assert calls == []
+    ref = sp.posthoc_games_howell(long, val_col="value", group_col="group")
+    names = list(samples)
+    pd.testing.assert_frame_equal(got, ref.reindex(index=names, columns=names), check_exact=True)

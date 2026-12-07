@@ -239,7 +239,7 @@ def _posthoc(samples, family):
 
     long = _long(samples)
     split = games_howell_split.SPLIT_SF.get()
-    if family == WELCH and split is not None:
+    if family == WELCH and split is not None and games_howell_split.matches_installed():
         # The app spreading the pairs over worker processes: the same p-values.
         mat = games_howell_split.pvalue_matrix(long, "value", "group", sf=split)
     elif family == WELCH:

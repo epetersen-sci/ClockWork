@@ -14,17 +14,37 @@ through ``sf``, which the app splits into chunks of pairs for worker processes
 a time, so they are bit-for-bit those scikit-posthocs returns
 (``tests/test_games_howell_split.py`` holds it to that).
 
-:mod:`group_stats` uses it only while :data:`SPLIT_SF` is set; everywhere else
-calls scikit-posthocs itself.
+:mod:`group_stats` uses it only while :data:`SPLIT_SF` is set AND the installed
+scikit-posthocs is the release these lines were copied from
+(:func:`matches_installed`); everywhere else it calls scikit-posthocs itself.
+Releases differ in this arithmetic (0.17.1 disagrees with 0.18.0 around 1e-10,
+relative), so with any other version the copy would no longer give exactly the
+installed library's numbers.
 """
 
 from __future__ import annotations
 
 import contextvars
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 
 import numpy as np
 from pandas import DataFrame
 from scipy import stats as ss
+
+#: The scikit-posthocs release series :func:`pvalue_matrix` is copied from.
+COPIED_FROM = "0.18"
+
+
+@lru_cache(maxsize=1)
+def matches_installed():
+    """True when the installed scikit-posthocs is the :data:`COPIED_FROM` series.
+    Otherwise the split is not used: slower, but exactly the library's numbers."""
+    try:
+        installed = version("scikit-posthocs")
+    except PackageNotFoundError:
+        return False
+    return installed == COPIED_FROM or installed.startswith(COPIED_FROM + ".")
 
 #: ``sf(q, k, df) -> p`` for arrays q and df, standing in for
 #: ``scipy.stats.studentized_range.sf`` (computing it with that function). Set by
