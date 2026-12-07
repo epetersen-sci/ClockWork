@@ -143,7 +143,6 @@ if __name__ == "__main__":
 
     # The router owns the page title, so pages carry no st.header of their own.
     st.title(page.title, icon=page.icon)
-    charts.stats_toggle()
     charts.forget_figures_note_on_page_change(page.url_path)
     page.run()
 

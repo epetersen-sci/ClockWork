@@ -83,7 +83,7 @@ from clockwork.core.calibrations import (
     DEFAULT_PHASE_SHIFT_PEAK_PROMINENCE_FRAC,
     DEFAULT_PHASE_SHIFT_TRANSIENT_SKIP_DAYS,
 )
-from clockwork.core.dam_utilities import _parse_zt_hour, group_label_text
+from clockwork.core.dam_utilities import _parse_zt_hour, group_label_text, matched_controls
 
 MINUTES_PER_DAY = 1440
 
@@ -836,22 +836,9 @@ def build_matched_control_map(
             f"match_on columns {missing} are not among the grouping columns {cols}"
         )
 
-    meta = _group_meta(ds, cols, labels)
-    control_value = str(control_value)
-    by_key = {}
-    for grp, m in meta.items():
-        if m[control_on] == control_value:
-            by_key.setdefault(tuple(m[c] for c in match_on), []).append(grp)
-    ambiguous = {k: v for k, v in by_key.items() if len(v) > 1}
-    if ambiguous:
-        raise ValueError(
-            f"More than one {control_value!r} group shares the same {match_on} key: "
-            f"{ambiguous}. The reference would be ambiguous — add the distinguishing "
-            "column to match_on (or to group_by)."
-        )
-    return {
-        grp: by_key.get(tuple(m[c] for c in match_on), [None])[0] for grp, m in meta.items()
-    }
+    return matched_controls(
+        _group_meta(ds, cols, labels), control_on, control_value, match_on=match_on
+    )
 
 
 DAY_ORIGINS = ("recording_start", "dd_onset")

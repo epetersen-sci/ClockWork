@@ -24,3 +24,5 @@ class PeriodContext:
     facet_spec: object
     facet_table: object
     selected_groups: list
+    #: The sidebar Statistics block's choice (``ui.stats.StatsSettings``).
+    stats: object = None

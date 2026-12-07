@@ -42,6 +42,9 @@ st.caption(
 # Section 1: Prerequisites
 # ============================================================
 ds = require_dataset()
+# Only the "Show statistics on graphs" switch: this page's tests have their own
+# design (each pulsed group vs its unpulsed control).
+stats_ui.statistics_sidebar(ds, compare=False)
 
 if "pulse_time" not in ds.coords:
     st.error(

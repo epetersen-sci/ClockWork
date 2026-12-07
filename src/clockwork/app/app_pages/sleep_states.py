@@ -187,13 +187,21 @@ except (ValueError, KeyError) as exc:
     st.error(f"Cannot show the {phase} epoch of this dataset: {exc}")
     st.stop()
 
-group_values, all_groups, selected_groups, phase_ds = group_filter_sidebar(
-    phase_ds, key="sleep_states_groups", subset=True
+group_values, all_groups, selected_groups, _ = group_filter_sidebar(
+    phase_ds, key="sleep_states_groups"
 )
 # These figures already use colour for the sleep states, so panels here do not
 # overlay levels: they ARRANGE the one-figure-per-group layout, a row per genotype
 # (say) with its temperatures side by side.
-facet_spec, _ = facet_panels.facet_controls(phase_ds)
+facet_spec, _ss_table = facet_panels.facet_controls(phase_ds)
+stats_settings = stats_ui.statistics_sidebar(phase_ds, facet_spec)
+# The selected groups, plus any control they are tested against that the filter
+# hides.
+_shown_groups, _added_controls = stats_ui.with_controls(
+    stats_settings, _ss_table, selected_groups, facet_spec
+)
+if len(_shown_groups) < len(all_groups):
+    phase_ds = ex.only_groups(phase_ds, _shown_groups)
 
 states_declared = ssm.available_states(phase_ds)
 if not states_declared:
@@ -371,17 +379,27 @@ if _has_state_masks and st.checkbox(
         # varies genotype, so that has to be the easy comparison. The grouped bar
         # chart this replaces made state-versus-state the easy one instead.
         _ss_unit = "% of classified sleep" if _ss_pct else "minutes"
-        _ss_order = sorted(_ss_per_fly["Group"].astype(str).unique())
+        # Whole groups on the x axis, so a control is matched group to group even
+        # when panels are on.
+        _ss_control = stats_ui.control_map(stats_settings, _ss_table)
+        _ss_order = stats_ui.control_order(
+            sorted(_ss_per_fly["Group"].astype(str).unique()), _ss_control
+        )
         # Side by side, so the three states are compared by eye rather than by
         # scrolling — same reasoning as the totals on Activity & Sleep.
-        _ss_cols = st.columns(3)
+        # Many groups need the full width for their names, so they stack instead.
+        _ss_cols = (
+            st.columns(3) if len(_ss_order) <= 12 else [st.container() for _ in range(3)]
+        )
         _ss_family = stats_ui.family(group_stats.RANK)
         _ss_stats = []
         for _i, _state in enumerate(("Short", "Intermediate", "Long")):
             if _state not in _ss_per_fly.columns:
                 continue
             _result = group_stats.compare_frame(
-                _ss_per_fly, _state, "Group", _ss_family, order=_ss_order, measure=f"{_state} sleep"
+                _ss_per_fly, _state, "Group", _ss_family, order=_ss_order,
+                measure=f"{_state} sleep", control=_ss_control,
+                control_label=stats_settings.value,
             )
             _ss_stats.append(_result)
             _fig, _ = plotting.group_violins(
@@ -395,6 +413,7 @@ if _has_state_masks and st.checkbox(
             )
             with _ss_cols[_i]:
                 charts.plotly_chart(_fig, width="stretch")
+        stats_ui.hidden_control_caption(_added_controls)
         stats_ui.notice(_ss_stats)
 
         # The whole Sleep states workbook (totals, waveforms, initiation, gating,

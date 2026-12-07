@@ -32,7 +32,7 @@ import datetime as _dt
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -65,6 +65,13 @@ class ExportOptions:
     #: ``(start_h, end_h)``: a fourth daily total over this ZT window (Sleep &
     #: activity's custom window); wraps past ZT24 when end < start.
     custom_window: tuple | None = None
+    #: ``(column, value)``: test each group against its control — the group with
+    #: ``value`` in ``column`` and the same values in every other group column —
+    #: instead of all pairs. None compares all pairs.
+    control: tuple | None = None
+    #: ``((group, its control), ...)``, filled in by :func:`build_workbook` from
+    #: ``control`` and the dataset.
+    control_map: tuple | None = None
 
     def __post_init__(self):
         if self.level not in LEVELS:
@@ -122,16 +129,44 @@ def _family(options, recommended):
     return group_stats.resolve_family(recommended, options.stats_family)
 
 
-def _compare(sheets, options, df, col, recommended, measure, *, group_col="Group"):
+def _control(options):
+    """``{group: its control}`` when the export tests against a control, else None."""
+    return dict(options.control_map) if options.control_map else None
+
+
+def _control_label(options):
+    return str(options.control[1]) if options.control else None
+
+
+def control_map_for(ds, control):
+    """``((group, its control), ...)`` for ``control = (column, value)`` on ``ds``,
+    matched on the dataset's other group columns; None when ``control`` is None
+    or names no group column."""
+    from clockwork.core import facets
+
+    if not control or "group" not in ds.coords:
+        return None
+    column, value = (str(v) for v in control)
+    cols = [c for c in dam_utilities.get_group_coord_names(ds) if c in ds.coords]
+    if column not in cols:
+        raise ValueError(f"Control column {column!r} is not one of the group columns {cols}")
+    meta = dam_utilities.group_meta(facets.fly_factor_table(ds), cols)
+    pairs = dam_utilities.matched_controls(meta, column, value)
+    return tuple(sorted(pairs.items(), key=str))
+
+
+def _compare(sheets, options, df, col, recommended, measure, *, group_col="Group", vs_control=True):
     from clockwork.core import group_stats
 
     if not options.group or df is None or df.empty or col not in df.columns:
         return
+    control = _control(options) if vs_control else None
     order = sorted({str(g) for g in df[group_col].dropna()})
     frame = df.assign(**{group_col: df[group_col].astype(str)})
     sheets.test(
         group_stats.compare_frame(
-            frame, col, group_col, _family(options, recommended), order=order, measure=measure
+            frame, col, group_col, _family(options, recommended), order=order, measure=measure,
+            control=control, control_label=_control_label(options),
         )
     )
 
@@ -552,7 +587,10 @@ def build_rhythmicity(ds, options):
                     if r["group"] != "ALL"
                 }
                 sheets.test(
-                    group_stats.compare_proportions(counts, measure=f"Rhythmic flies ({algorithm})")
+                    group_stats.compare_proportions(
+                        counts, measure=f"Rhythmic flies ({algorithm})",
+                        control=_control(options), control_label=_control_label(options),
+                    )
                 )
     return sheets
 
@@ -773,7 +811,10 @@ def build_phase_shift(ds, options):
             )
             from clockwork.core import group_stats
 
-            _compare(sheets, options, ok, "phase_shift_hours", group_stats.WELCH, "Phase shift (h)")
+            _compare(
+                sheets, options, ok, "phase_shift_hours", group_stats.WELCH, "Phase shift (h)",
+                vs_control=False,
+            )
         sheets.note("Regression group", "flies whose fit succeeded (status ok)", section="Phase shift")
     return sheets
 
@@ -1086,6 +1127,8 @@ def build_workbook(ds, key, options=None):
     reason = analysis.missing(ds)
     if reason:
         raise ValueError(f"{analysis.label}: {reason}")
+    if options.control and options.control_map is None:
+        options = replace(options, control_map=control_map_for(ds, options.control))
     sheets = analysis.build(ds, options)
     if options.group and sheets.stats:
         from clockwork.core import group_stats
@@ -1096,9 +1139,20 @@ def build_workbook(ds, key, options=None):
             group_stats.SETTINGS.get(options.stats_family, options.stats_family),
             section="Export",
         )
-        sheets.note(
-            "Statistics tests", "as on the figures: one value per fly, all groups compared", section="Export"
-        )
+        if options.control_map:
+            column, value = options.control
+            sheets.note(
+                "Statistics tests",
+                f"as on the figures: one value per fly, each group vs its control ({column} = "
+                f"{value}, matched on the other group columns), Holm-adjusted per control; "
+                "phase shift compares all groups",
+                section="Export",
+            )
+        else:
+            sheets.note(
+                "Statistics tests", "as on the figures: one value per fly, all groups compared",
+                section="Export",
+            )
     names = _sheet_names([n for n, _ in sheets.items] + [PARAMETERS_SHEET])
     out = list(zip(names[:-1], [df for _, df in sheets.items]))
     out.append((names[-1], parameters_sheet(ds, analysis, options, sheets.notes)))

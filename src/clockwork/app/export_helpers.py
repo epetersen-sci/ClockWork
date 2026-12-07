@@ -350,7 +350,8 @@ def save_workbook_button(
                 ds,
                 analysis,
                 workbooks.ExportOptions(
-                    bin_minutes=int(bin_minutes), custom_window=custom_window, other_epoch=other_epoch
+                    bin_minutes=int(bin_minutes), custom_window=custom_window, other_epoch=other_epoch,
+                    control=_stats_control(),
                 ),
             )
             workbooks.write_workbook(path, sheets)
@@ -360,6 +361,13 @@ def save_workbook_button(
             return None
     _show_remembered(key)
     return None
+
+
+def _stats_control():
+    """The control the sidebar's Statistics block chose, for a workbook's tests."""
+    from clockwork.app.ui.stats import export_control
+
+    return export_control()
 
 
 def only_groups(ds, groups):

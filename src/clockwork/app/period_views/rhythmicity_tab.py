@@ -56,9 +56,14 @@ def render(ctx):
     if not classified:
         st.info("Not classified yet — set a cutoff on the **Rhythmicity cutoff** tab.")
     else:
-        summary = summarize_rhythmicity(period_ds)
+        groups, _ = by_condition.shown_groups(ctx)
+        shown_ds = ex.only_groups(period_ds, groups)
+        summary = summarize_rhythmicity(shown_ds)
         st.dataframe(summary, width="stretch", height=260)
-        # One test per algorithm: does the share of rhythmic flies differ by group?
+        # One test per algorithm: does the share of rhythmic flies differ by group
+        # (or from each group's control)?
+        settings = ctx.stats or stats_ui.StatsSettings()
+        control = stats_ui.control_map(settings, ctx.facet_table, groups)
         fraction_stats = [
             group_stats.compare_proportions(
                 {
@@ -67,6 +72,8 @@ def render(ctx):
                     if row["group"] != "ALL"
                 },
                 measure=f"Rhythmic flies ({algorithm})",
+                control=control,
+                control_label=settings.value,
             )
             for algorithm, block in summary.groupby("algorithm", sort=False)
         ]
@@ -84,7 +91,7 @@ def render(ctx):
             key="dl_rhyth_group_summary",
         )
         with st.expander("Per-fly classification table"):
-            table = per_fly.copy()
+            table = by_condition.only_shown(per_fly, groups).copy()
             # Flag (never filter) each fly's DD record length against the floor, so
             # short records are visible per fly rather than silently dropped.
             days = dd_record_days(period_ds)

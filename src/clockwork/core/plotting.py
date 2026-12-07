@@ -691,6 +691,17 @@ def sleep_state_totals_bars(
     return fig, stat
 
 
+def _bout_stats_text(stats_result, stat_col):
+    """The one-line result on the bout-duration figure, which has no per-group x
+    position to mark: the omnibus p, or the groups that differ from their control."""
+    from clockwork.core import group_stats as gs
+
+    if stats_result.control_of is not None:
+        hits = [f"{g} {gs.stars(p)}" for g, _c, p in stats_result.pairs if gs.stars(p)]
+        return f"vs control on {stat_col}: " + (", ".join(hits) if hits else "none differ")
+    return f"{stats_result.test} on {stat_col}: {gs.format_p(stats_result.pvalue)}"
+
+
 def sleep_bout_duration_lines(
     curves_df: pd.DataFrame,
     stats_result=None,
@@ -778,7 +789,6 @@ def sleep_bout_duration_lines(
     )
 
     if stats_result is not None:
-        from clockwork.core import group_stats as gs
 
         fig.add_annotation(
             xref="paper",
@@ -787,10 +797,12 @@ def sleep_bout_duration_lines(
             y=1.06,
             xanchor="right",
             yanchor="bottom",
-            text=f"{stats_result.test} on {stat_col}: {gs.format_p(stats_result.pvalue)}",
+            text=_bout_stats_text(stats_result, stat_col),
             showarrow=False,
             font=dict(size=11, color="gray"),
+            name=STATS_MARK,
         )
+        label_stats_test(fig, stats_result)
 
     return fig
 
@@ -1189,6 +1201,36 @@ def without_stats(fig):
     meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
     if "title_without_stats" in meta:
         fig.update_layout(title_text=meta["title_without_stats"])
+    if meta.get(_STATS_LABELS_META):
+        fig.update_layout(title_subtitle_text=None)
+    return fig
+
+
+#: ``layout.meta`` key listing the tests a figure's marks come from, written as
+#: the figure's subtitle so a saved image says which test it shows.
+_STATS_LABELS_META = "stats_labels"
+_SUBTITLE_PX = 18
+
+
+def label_stats_test(fig, stats):
+    """Name the test behind ``stats`` in ``fig``'s subtitle (in place). Several
+    results on one figure share the line; a test already named is not repeated."""
+    if stats is None:
+        return fig
+    meta = dict(fig.layout.meta) if isinstance(fig.layout.meta, dict) else {}
+    labels = list(meta.get(_STATS_LABELS_META) or [])
+    if stats.label in labels:
+        return fig
+    first = not labels
+    labels.append(stats.label)
+    fig.update_layout(
+        meta={**meta, _STATS_LABELS_META: labels},
+        title_subtitle_text=" / ".join(labels),
+        title_subtitle_font=dict(size=11, color="#555555"),
+    )
+    if first:
+        top = fig.layout.margin.t if fig.layout.margin.t is not None else 80
+        fig.update_layout(margin=dict(t=top + _SUBTITLE_PX))
     return fig
 
 
@@ -5218,14 +5260,43 @@ def add_group_stats(
     if extent is None:
         return None
     lo, hi = extent
+    if (fig.layout.yaxis.rangemode or "") == "tozero":
+        # The axis runs from zero, so the marks are spaced by what is drawn, not by
+        # the data's own spread: sleep of 600-700 min spaced by its 100 min spread
+        # put each bracket a few pixels above the last, through its label.
+        lo, hi = min(lo, 0.0), max(hi, 0.0)
     span = span or (hi - lo) or abs(hi) or 1.0
     if y_base is not None:
         hi = y_base
     sub = {} if row is None else {"row": row, "col": col}
     line = dict(color="#333333", width=1.1)
     top = hi + 0.06 * span
+    label_stats_test(fig, stats)
 
-    if stats.marks == "brackets":
+    if stats.marks == "control":
+        # Stars over each group that differs from its control; the control itself
+        # is marked "control". Non-significant groups carry no mark.
+        y = hi + 0.06 * span
+        # Upright, like the letters, once neighbouring groups' stars would run
+        # together ("** **" read as "****" across fourteen genotypes).
+        slots = n_slots or len(x_of) or 1
+        upright = slots * 3 > LETTERS_SIDE_BY_SIDE
+        for g, _c, p in stats.pairs:
+            if g in x_of and gs.stars(p):
+                fig.add_annotation(
+                    x=x_of[g], y=y, text=gs.stars(p), showarrow=False, yanchor="bottom",
+                    textangle=-90 if upright else 0,
+                    font=dict(size=12 if upright else 13, color="#222222"), name=STATS_MARK, **sub,
+                )
+        for c in stats.controls:
+            if c in x_of:
+                fig.add_annotation(
+                    x=x_of[c], y=y, text="<i>ctrl</i>" if upright else "<i>control</i>",
+                    showarrow=False, yanchor="bottom", textangle=-90 if upright else 0,
+                    font=dict(size=10, color="#666666"), name=STATS_MARK, **sub,
+                )
+        top = y + (0.2 if upright else 0.08) * span
+    elif stats.marks == "brackets":
         idx = {g: i for i, g in enumerate(stats.groups)}
         pairs = sorted(stats.pairs, key=lambda pr: abs(idx[pr[0]] - idx[pr[1]]))
         tick = 0.025 * span
@@ -5233,7 +5304,7 @@ def add_group_stats(
             if a not in x_of or b not in x_of:
                 continue
             xa, xb = sorted((x_of[a], x_of[b]))
-            y = hi + span * (0.08 + 0.16 * level)
+            y = hi + span * (0.08 + 0.18 * level)
             for x0, y0, x1, y1 in ((xa, y - tick, xa, y), (xa, y, xb, y), (xb, y, xb, y - tick)):
                 fig.add_shape(
                     type="line", x0=x0, y0=y0, x1=x1, y1=y1, line=line, name=STATS_MARK, **sub
@@ -5308,6 +5379,8 @@ def group_violins(
     reference_label=None,
     x_title="group",
     stats=None,
+    stats_span=None,
+    y_from_zero=True,
 ):
     """One violin per group, for ONE measure. The distribution behind a group bar.
 
@@ -5344,6 +5417,12 @@ def group_violins(
         at the same x, behind the coloured ones.
     stats : group_stats.GroupStats, optional
         Drawn above the violins with :func:`add_group_stats`.
+    stats_span : float, optional
+        The y distance the marks are spaced by, when the figure's y-range will be
+        set from more than its own flies (panels sharing one axis).
+    y_from_zero : bool
+        Start the y-axis at zero (the default). Set here rather than afterwards,
+        so the stats marks are spaced for the axis that is drawn.
 
     Returns
     -------
@@ -5510,9 +5589,12 @@ def group_violins(
         plot_bgcolor="white",
         margin=dict(l=70, r=30, t=60, b=110),
     )
-    fig.update_yaxes(title=y_title, showgrid=True, gridcolor="#eeeeee", rangemode="tozero")
+    fig.update_yaxes(
+        title=y_title, showgrid=True, gridcolor="#eeeeee",
+        rangemode="tozero" if y_from_zero else "normal",
+    )
     framed_axes(fig)
-    add_group_stats(fig, stats, x_of, n_slots=len(order))
+    add_group_stats(fig, stats, x_of, n_slots=len(order), span=stats_span)
     return fig, drawn
 
 
@@ -5662,6 +5744,18 @@ def faceted_violins(
     levels = facets.layout_levels(panels)
     if x_numeric is None:
         x_numeric = facets.is_numeric_levels(levels)
+    # One spacing for the stats marks on every panel, from the range the shared
+    # axis will show: spaced by each panel's own flies, a panel whose values sit in
+    # a narrow band under a taller neighbour's range drew its brackets on top of
+    # their labels.
+    span = None
+    if shared_y and stats:
+        vals = pd.to_numeric(per_fly[value_col], errors="coerce").dropna()
+        if not vals.empty:
+            lo, hi = float(vals.min()), float(vals.max())
+            if y_from_zero:
+                lo, hi = min(lo, 0.0), max(hi, 0.0)
+            span = (hi - lo) or None
     for i, p in enumerate(panels):
         lab = p.labels()
         sub = per_fly[ids.isin(lab)].assign(_level=ids[ids.isin(lab)].map(lab))
@@ -5683,9 +5777,9 @@ def faceted_violins(
             reference_label=p.reference_label,
             x_title=x_title or "",
             stats=stats[i] if stats else None,
+            stats_span=span,
+            y_from_zero=y_from_zero,
         )
-        if not y_from_zero:
-            fig.update_yaxes(rangemode="normal")
         out.append((p, _keep_base_title(fig, title)))
     if shared_y:
         apply_shared_y([f for _, f in out], include_zero=y_from_zero)

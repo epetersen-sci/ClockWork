@@ -255,6 +255,11 @@ def _run(loaded, record, step, log, progress, core_log) -> RunOutputs:
                 bin_minutes=cfg.outputs.workbook_bin_minutes,
                 other_epoch=cfg.outputs.workbook_other_epoch,
                 stats_family=cfg.outputs.group_stats,
+                control=(
+                    cfg.outputs.group_stats_control.pair()
+                    if cfg.outputs.group_stats_control
+                    else None
+                ),
             )
             zipped = cfg.outputs.workbook_output == "zip"
             result = workbooks.export_workbooks(

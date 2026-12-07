@@ -14,6 +14,7 @@ import os
 
 import streamlit as st
 
+from clockwork.app.ui.stats import export_control
 from clockwork.core import dam_utilities
 from clockwork.pipeline import workbooks
 
@@ -118,12 +119,24 @@ def render(ds):
             icon=":material/hourglass:",
         )
 
+    _ctrl = export_control()
+    st.caption(
+        "Group tests: "
+        + (
+            f"each group vs its control (**{_ctrl[0]} = {_ctrl[1]}**), as last chosen in "
+            "the Statistics sidebar of an analysis page."
+            if _ctrl
+            else "all pairs. To test against a control, choose one in the Statistics "
+            "sidebar of an analysis page."
+        )
+    )
     base = export_folder(ds)
     st.caption(f"Saved to a new folder in `{base}`.")
     if st.button("Export data", type="primary", disabled=not chosen, key="data_export_run"):
         folder = os.path.join(base, datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S"))
         options = workbooks.ExportOptions(
-            level=level, other_epoch=other_epoch, bin_minutes=int(bin_minutes), per_minute=per_minute
+            level=level, other_epoch=other_epoch, bin_minutes=int(bin_minutes), per_minute=per_minute,
+            control=export_control(),
         )
         bar = st.progress(0.0, text="Building workbooks…")
 

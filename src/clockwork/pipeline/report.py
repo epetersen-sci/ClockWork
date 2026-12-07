@@ -65,7 +65,7 @@ def build_report(ds: xr.Dataset, record: RunRecord, config) -> str:
         ("LD/DD split", lambda: _split_section(record)),
         ("Period & rhythmicity", lambda: _period_section(ds, config)),
         ("CWT group-averaged scalograms", lambda: _scalogram_section(record)),
-        ("Sleep", lambda: _sleep_section(ds, _stats_setting(config))),
+        ("Sleep", lambda: _sleep_section(ds, _stats_setting(config), _stats_control(ds, config))),
     ):
         try:
             content = section()
@@ -221,15 +221,32 @@ def _stats_setting(config) -> str:
     return getattr(outputs, "group_stats", group_stats.RECOMMENDED)
 
 
-def _violins_with_stats(per_fly, measures, family, *, y_title) -> str:
+def _stats_control(ds, config):
+    """``(column, value, {group: control})`` from ``outputs.group_stats_control``,
+    or None when the report compares all pairs."""
+    from clockwork.pipeline.workbooks import control_map_for
+
+    ctrl = getattr(getattr(config, "outputs", None), "group_stats_control", None)
+    if not ctrl:
+        return None
+    pairs = control_map_for(ds, ctrl.pair())
+    return (*ctrl.pair(), dict(pairs)) if pairs else None
+
+
+def _violins_with_stats(per_fly, measures, family, *, y_title, control=None) -> str:
     """One violin figure per ``(column, name)`` measure, groups on the x axis, each
-    with its group test; then the notice line and the statistics shown."""
+    with its group test (against each group's control when ``control`` is given,
+    from :func:`_stats_control`); then the notice line and the statistics shown."""
     order = sorted(per_fly["Group"].astype(str).unique())
+    cmap, label = (control[2], control[1]) if control else (None, None)
     results, out = [], []
     for i, (col, name) in enumerate(measures):
         if col not in per_fly.columns:
             continue
-        result = group_stats.compare_frame(per_fly, col, "Group", family, order=order, measure=name)
+        result = group_stats.compare_frame(
+            per_fly, col, "Group", family, order=order, measure=name, control=cmap,
+            control_label=label,
+        )
         results.append(result)
         fig, _ = plotting.group_violins(
             per_fly,
@@ -248,7 +265,7 @@ def _violins_with_stats(per_fly, measures, family, *, y_title) -> str:
     return "".join(out)
 
 
-def _sleep_section(ds, setting=group_stats.RECOMMENDED) -> str:
+def _sleep_section(ds, setting=group_stats.RECOMMENDED, control=None) -> str:
     if "sleep" not in ds.data_vars:
         return ""
     family = group_stats.resolve_family(group_stats.RANK, setting)
@@ -268,6 +285,7 @@ def _sleep_section(ds, setting=group_stats.RECOMMENDED) -> str:
                     ],
                     family,
                     y_title="minutes",
+                    control=control,
                 )
             )
         if "sleep_long" in view.data_vars:
@@ -279,6 +297,7 @@ def _sleep_section(ds, setting=group_stats.RECOMMENDED) -> str:
                         [(s, f"{s} sleep") for s in ("Short", "Intermediate", "Long")],
                         family,
                         y_title="minutes",
+                        control=control,
                     )
                 )
     return "".join(out)
