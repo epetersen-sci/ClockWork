@@ -183,27 +183,14 @@ def save_figures_button(ds=None, *, key=SAVE_PAGE_FIGURES_KEY, subfolder=None):
     )
 
 
-#: Session key of the sidebar's "Show statistics on graphs" switch.
+#: Session key of the "Show statistics on graphs" switch, drawn in the sidebar's
+#: Statistics block (``ui/stats.py``) by every page that tests groups.
 SHOW_STATS_KEY = "show_figure_stats"
 
 
 def show_stats():
     """Whether figures keep their statistics marks (on unless switched off)."""
     return bool(st.session_state.get(SHOW_STATS_KEY, True))
-
-
-def stats_toggle():
-    """The sidebar switch, on every page: a busy figure of many groups can be
-    read without its brackets and letters. Only the marks go — the tests still
-    run, and the line under each figure and the workbooks still report them."""
-    st.sidebar.toggle(
-        "Show statistics on graphs",
-        value=True,
-        key=SHOW_STATS_KEY,
-        help="Brackets, stars, letters and p-values drawn on the figures. Off hides "
-        "them; the result is still written under each figure and in its saved "
-        "workbook. Saved images match what is shown.",
-    )
 
 
 def plotly_chart(fig, *, filename=None, scale=DEFAULT_SCALE, **kwargs):

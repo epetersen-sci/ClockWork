@@ -20,6 +20,11 @@ What a figure shows, by the number of groups ``k`` tested:
   test is significant; otherwise the omnibus p-value.
 * ``k >= 4``: a compact letter display when the omnibus test is significant;
   otherwise the omnibus p-value.
+
+Against a control (:func:`compare_to_control`) the question is each group vs
+its own control rather than every pair: one two-group test per group (Welch's
+t-test, Mann-Whitney U or Fisher's exact test), Holm-adjusted across the groups
+that share a control, with stars above each group that differs from it.
 """
 
 from __future__ import annotations
@@ -139,6 +144,13 @@ class GroupStats:
     key: dict = field(default_factory=dict)
     #: The test's name in the notice, when it is not the family's own.
     name: str | None = None
+    #: ``{group: its control}`` when each group was tested against a control
+    #: (:func:`compare_to_control`); None for an all-pairs comparison.
+    control_of: dict | None = None
+    #: How the control is named on the figure ("mitoGFP"), when it was given.
+    control_label: str | None = None
+    #: ``{group: (statistic, df, unadjusted p)}`` for the tests against a control.
+    pair_details: dict = field(default_factory=dict)
 
     @property
     def k(self):
@@ -153,7 +165,7 @@ class GroupStats:
         """The test as named in the notice: ``"Welch ANOVA + Games-Howell"``."""
         if self.name:
             return self.name
-        if self.k == 2:
+        if self.k == 2 and self.family in _NAMES:
             return _NAMES[self.family][2]
         return f"{self.test} + {self.posthoc}" if self.posthoc else self.test
 
@@ -162,8 +174,28 @@ class GroupStats:
         return combined_notice([self])
 
     @property
+    def controls(self):
+        """The control groups, in group order (empty for an all-pairs result)."""
+        if not self.control_of:
+            return []
+        wanted = set(self.control_of.values())
+        return [g for g in self.groups if g in wanted]
+
+    @property
+    def label(self):
+        """The test as written on the figure: ``"Welch's t-test vs mitoGFP,
+        Holm-adjusted per control"`` or ``"Kruskal-Wallis + Dunn (Holm)"``."""
+        if self.control_of is not None:
+            ctrl = self.control_label or ", ".join(self.controls) or "control"
+            return f"{_NAMES[self.family][2]} vs {ctrl}, Holm-adjusted per control"
+        return self.procedure
+
+    @property
     def marks(self):
-        """What the figure draws: ``"brackets"``, ``"letters"`` or ``"omnibus"``."""
+        """What the figure draws: ``"control"``, ``"brackets"``, ``"letters"`` or
+        ``"omnibus"``."""
+        if self.control_of is not None:
+            return "control"
         if self.k == 2 or (self.k == 3 and self.significant):
             return "brackets"
         if self.k >= 4 and self.significant and self.letters:
@@ -203,8 +235,14 @@ def _posthoc(samples, family):
     """The pairwise p-value matrix, rows and columns in ``samples`` order."""
     import scikit_posthocs as sp
 
+    from clockwork.core import games_howell_split
+
     long = _long(samples)
-    if family == WELCH:
+    split = games_howell_split.SPLIT_SF.get()
+    if family == WELCH and split is not None and games_howell_split.matches_installed():
+        # The app spreading the pairs over worker processes: the same p-values.
+        mat = games_howell_split.pvalue_matrix(long, "value", "group", sf=split)
+    elif family == WELCH:
         mat = sp.posthoc_games_howell(long, val_col="value", group_col="group")
     else:
         mat = sp.posthoc_dunn(long, val_col="value", group_col="group", p_adjust="holm")
@@ -301,20 +339,36 @@ def compare_groups(values_by_group, family, *, order=None, measure=None, panel=N
     return out
 
 
-def compare_frame(df, value_col, group_col, family, *, order=None, measure=None, panel=None):
-    """:func:`compare_groups` on a per-fly frame (one row per fly)."""
+def compare_frame(
+    df, value_col, group_col, family, *, order=None, measure=None, panel=None,
+    control=None, control_label=None,
+):
+    """:func:`compare_groups` on a per-fly frame (one row per fly).
+
+    With ``control`` (``{group: its control group}``) each group is tested
+    against its control instead (:func:`compare_to_control`).
+    """
     if df is None or df.empty or value_col not in df.columns:
         return None
     groups = df[group_col].astype(str)
     if order is None:
         order = sorted(groups.unique())
     values = {str(g): df.loc[groups == str(g), value_col] for g in order}
+    if control is not None:
+        return compare_to_control(
+            values, family, control, order=order, measure=measure, panel=panel,
+            control_label=control_label,
+        )
     return compare_groups(values, family, order=order, measure=measure, panel=panel)
 
 
-def per_panel(per_fly, value_col, panels, family, *, id_col="ID", measure=None):
+def per_panel(per_fly, value_col, panels, family, *, id_col="ID", measure=None, control=None):
     """One :class:`GroupStats` (or None) per facet panel, over that panel's own
-    flies and compare levels — the flies :func:`plotting.faceted_violins` draws."""
+    flies and compare levels — the flies :func:`plotting.faceted_violins` draws.
+
+    ``control`` is the compare level each panel's other levels are tested
+    against, using that panel's own flies at it; None compares all pairs.
+    """
     out = []
     if per_fly is None or per_fly.empty or value_col not in per_fly.columns:
         return [None] * len(panels)
@@ -323,17 +377,153 @@ def per_panel(per_fly, value_col, panels, family, *, id_col="ID", measure=None):
         lab = p.labels()
         sub = per_fly[ids.isin(lab)]
         levels = ids[ids.isin(lab)].map(lab).astype(str)
+        order = [str(v) for v in p.levels]
         values = {str(lvl): sub.loc[levels == str(lvl), value_col] for lvl in p.levels}
-        out.append(
-            compare_groups(
-                values, family, order=[str(v) for v in p.levels], measure=measure, panel=p.title
+        if control is not None:
+            out.append(
+                compare_to_control(
+                    values, family, {lvl: str(control) for lvl in order}, order=order,
+                    measure=measure, panel=p.title, control_label=str(control),
+                )
             )
-        )
+        else:
+            out.append(compare_groups(values, family, order=order, measure=measure, panel=p.title))
     return out
 
 
-def compare_proportions(counts, *, order=None, measure=None):
+CONTROL_UNIT = "one value per fly, each group vs its control, Holm-adjusted per control"
+
+
+def _holm_per_control(tested):
+    """``tested`` is ``[(group, control, raw p)]``; returns ``{group: adjusted p}``,
+    Holm-adjusted across the groups that share a control."""
+    from statsmodels.stats.multitest import multipletests
+
+    by_ctrl = {}
+    for g, c, p in tested:
+        by_ctrl.setdefault(c, []).append((g, p))
+    out = {}
+    for members in by_ctrl.values():
+        raw = [p for _, p in members]
+        adjusted = multipletests(raw, method="holm")[1] if len(raw) > 1 else raw
+        out.update({g: float(q) for (g, _), q in zip(members, adjusted)})
+    return out
+
+
+def _to_test(names, control_of):
+    """``[(group, control)]`` for each group in ``names`` whose control is another
+    group in ``names``."""
+    out = []
+    for g in names:
+        c = control_of.get(g)
+        if c is not None and c != g and c in names:
+            out.append((g, c))
+    return out
+
+
+def _control_result(family, names, tested, details, control_of, *, measure, panel, label, unit):
+    adjusted = _holm_per_control(tested)
+    controls = {c for _, c, _ in tested}
+    groups = [g for g in names if g in adjusted or g in controls]
+    pairs = [(g, control_of[g], adjusted[g]) for g in groups if g in adjusted]
+    name = f"{_NAMES[family][2]} vs control (Holm)"
+    return GroupStats(
+        family=family,
+        groups=groups,
+        test=name,
+        statistic=float("nan"),
+        df=(),
+        pvalue=min(q for _, _, q in pairs),
+        pairs=pairs,
+        measure=measure,
+        panel=panel,
+        unit=unit,
+        name=name,
+        # A control maps to itself, whether or not the caller's map named it.
+        control_of={g: (g if g in controls else control_of[g]) for g in groups},
+        control_label=label,
+        pair_details=details,
+    )
+
+
+def _control_map(control_of):
+    return {str(g): (None if c is None else str(c)) for g, c in control_of.items()}
+
+
+def compare_to_control(
+    values_by_group, family, control_of, *, order=None, measure=None, panel=None,
+    control_label=None,
+):
+    """Each group against its own control: one two-group test per group (Welch's
+    t-test for ``"welch"``, Mann-Whitney U for ``"rank"``), Holm-adjusted across
+    the groups that share a control.
+
+    ``control_of`` is ``{group: control group}`` (see
+    :func:`clockwork.core.dam_utilities.matched_controls`). A control, a group
+    whose control is None or absent, and a group whose control has fewer than
+    :data:`MIN_N` flies are not tested. Returns one :class:`GroupStats` whose
+    ``pairs`` are ``(group, control, adjusted p)``, or None when nothing was tested.
+    """
+    if family not in (WELCH, RANK):
+        raise ValueError(f"Unknown test family {family!r}")
+    control_of = _control_map(control_of)
+    samples = _clean(values_by_group, order)
+    names = list(samples)
+    tested, details = [], {}
+    for g, c in _to_test(names, control_of):
+        r = compare_groups({g: samples[g], c: samples[c]}, family, order=[g, c])
+        if r is None:
+            continue
+        tested.append((g, c, r.pvalue))
+        details[g] = (r.statistic, r.df, r.pvalue)
+    if not tested:
+        return None
+    return _control_result(
+        family, names, tested, details, control_of, measure=measure, panel=panel,
+        label=control_label, unit=CONTROL_UNIT,
+    )
+
+
+def compare_proportions_to_control(
+    counts, control_of, *, order=None, measure=None, control_label=None
+):
+    """The share of flies with a property, each group against its own control:
+    Fisher's exact test per group, Holm-adjusted across the groups that share a
+    control. ``counts`` is ``{group: (n_with, n_total)}``; groups with fewer than
+    :data:`MIN_N` flies are left out. None when nothing was tested."""
+    from scipy import stats as _stats
+
+    control_of = _control_map(control_of)
+    keys = [str(g) for g in (order if order is not None else counts)]
+    by_str = {str(g): v for g, v in counts.items()}
+    table = {
+        g: (int(by_str[g][0]), int(by_str[g][1]) - int(by_str[g][0]))
+        for g in keys
+        if g in by_str and int(by_str[g][1]) >= MIN_N
+    }
+    names = list(table)
+    tested, details = [], {}
+    for g, c in _to_test(names, control_of):
+        res = _stats.fisher_exact(np.array([table[g], table[c]]))
+        p = float(res.pvalue)
+        if not np.isfinite(p):
+            continue
+        tested.append((g, c, p))
+        details[g] = (float(res.statistic), (), p)
+    if not tested:
+        return None
+    return _control_result(
+        PROPORTION, names, tested, details, control_of, measure=measure, panel=None,
+        label=control_label,
+        unit="counts of flies, each group vs its control, Holm-adjusted per control",
+    )
+
+
+def compare_proportions(counts, *, order=None, measure=None, control=None, control_label=None):
     """Compare the share of flies with a property across groups.
+
+    With ``control`` (``{group: its control group}``) each group is tested against
+    its control instead (:func:`compare_proportions_to_control`).
 
     ``counts`` is ``{group: (n_with, n_total)}``. Two groups: Fisher's exact
     test. Three or more: the χ² test of independence, or Fisher-Freeman-Halton
@@ -345,6 +535,10 @@ def compare_proportions(counts, *, order=None, measure=None):
     from scipy import stats as _stats
     from statsmodels.stats.multitest import multipletests
 
+    if control is not None:
+        return compare_proportions_to_control(
+            counts, control, order=order, measure=measure, control_label=control_label
+        )
     keys = [str(g) for g in (order if order is not None else counts)]
     by_str = {str(g): v for g, v in counts.items()}
     table = {
@@ -582,6 +776,21 @@ def stats_table(results):
         if r is None:
             continue
         base = {"Panel": r.panel, "Measure": r.measure}
+        if r.control_of is not None:
+            for g, c, q in r.pairs:
+                stat, df, raw = r.pair_details.get(g, (float("nan"), (), float("nan")))
+                rows.append(
+                    {
+                        **base,
+                        "Test": r.test,
+                        "Comparison": f"{g} vs {c}",
+                        "Statistic": stat,
+                        "df": _df_text(df),
+                        "p value": q,
+                        "Unadjusted p": raw,
+                    }
+                )
+            continue
         if r.k == 1:
             rows.append(
                 {
@@ -625,9 +834,12 @@ def stats_table(results):
                 rows.append(
                     {**base, "Test": LETTERS_TEST, "Comparison": g, "Letters": r.letters.get(g, "")}
                 )
-    cols = ["Panel", "Measure", "Test", "Comparison", "Statistic", "df", "p value", "Letters"]
+    cols = [
+        "Panel", "Measure", "Test", "Comparison", "Statistic", "df", "p value",
+        "Unadjusted p", "Letters",
+    ]
     table = pd.DataFrame(rows, columns=cols)
-    for c in ("Panel", "Measure", "Statistic", "df", "Letters"):
+    for c in ("Panel", "Measure", "Statistic", "df", "Unadjusted p", "Letters"):
         if c in table and table[c].isna().all():
             table = table.drop(columns=c)
     return table

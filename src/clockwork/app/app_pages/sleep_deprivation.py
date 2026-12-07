@@ -265,7 +265,8 @@ def _group_color(groups, grp):
 # they draw once per panel (a genotype, say) with one colour per compared level
 # (its temperatures) — the same layout as the daily patterns on Activity & Sleep.
 # ================================================================
-facet_spec, _ = facet_panels.facet_controls(ds)
+facet_spec, _sd_table = facet_panels.facet_controls(ds)
+stats_settings = stats_ui.statistics_sidebar(ds, facet_spec)
 _all_groups = sorted(baseline_prof["group"].unique())
 _facet_rows = facet_panels.arrange_groups(ds, facet_spec, _all_groups)
 if _facet_rows:
@@ -492,8 +493,11 @@ def _between(frame, col, groups, title, measure):
         return None
     rows = frame[frame["group"].isin(groups)]
     present = [g for g in groups if g in set(rows["group"])]
+    control = stats_ui.control_map(stats_settings, _sd_table, present)
     return group_stats.compare_frame(
-        rows, col, "group", _sd_family, order=present, measure=measure, panel=title or None
+        rows, col, "group", _sd_family, order=stats_ui.control_order(present, control),
+        measure=measure, panel=title or None, control=control,
+        control_label=stats_settings.value,
     )
 
 

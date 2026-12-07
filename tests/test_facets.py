@@ -362,6 +362,7 @@ class TestSleepActivityPage:
         were the labels, applying a new window removed the chosen option and the
         panels fell back to Total."""
         at = app(ds=master_ds, page="sleep_activity", facet_compare="temperature")
+        at.toggle(key="act_custom_on").set_value(True).run()
         at.segmented_control(key="act_totals_period_col").set_value("Custom").run()
         assert sum(b == "Activity — Custom (ZT 0–6)" for _, b in _panel_charts(at)) == 2
         at.number_input(key="act_custom_zt_start").set_value(2.0)

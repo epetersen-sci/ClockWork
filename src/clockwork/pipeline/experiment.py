@@ -32,6 +32,7 @@ from clockwork.pipeline.data import (
     CurationConfig,
     GroupsConfig,
     InputsConfig,
+    Scalar,
     SplitConfig,
 )
 from clockwork.pipeline.period import METHOD_KEYS, PeriodConfig, Preprocessing, _Classified
@@ -132,6 +133,16 @@ class Analyses(_Section):
         return data
 
 
+class StatsControl(_Section):
+    """The control group the tests compare against, e.g. ``genotype: mitoGFP``."""
+
+    column: str
+    value: Scalar
+
+    def pair(self):
+        return (str(self.column), str(self.value))
+
+
 class OutputsConfig(_Section):
     #: The run writes into ``<dir>/<experiment>/``. Relative to the config file.
     dir: str = "results"
@@ -158,6 +169,10 @@ class OutputsConfig(_Section):
     #: Tests on the QC report's figures: each measure's recommended family, or one
     #: family for everything (see docs/stats-inventory.md).
     group_stats: Literal["recommended", "welch", "rank"] = "recommended"
+    #: Test each group against its control instead of all pairs: the group with
+    #: ``value`` in ``column``, matched on the other group columns. None compares
+    #: all pairs. Used by the workbooks and the QC report.
+    group_stats_control: StatsControl | None = None
 
 
 class ExperimentConfig(_Section):

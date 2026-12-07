@@ -51,6 +51,12 @@ def _custom_titles(at):
 def test_page_draws_a_custom_panel_and_updates_only_on_the_button(app, master_ds):
     at = app(ds=master_ds, page="sleep_activity")
     assert not at.exception
+    # Off until asked for: no custom panel and no window inputs.
+    assert not _custom_titles(at)
+    assert not [n for n in at.number_input if n.key == "act_custom_zt_start"]
+
+    at = at.toggle(key="act_custom_on").set_value(True).run()
+    assert not at.exception
     assert any("Custom (ZT 0–6)" in t for t in _custom_titles(at))
 
     at.number_input(key="act_custom_zt_start").set_value(2.0)

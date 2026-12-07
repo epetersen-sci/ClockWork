@@ -776,6 +776,57 @@ def fly_group_map(ds, default="All Flies"):
     return dict(zip(ids, labels))
 
 
+def group_meta(table, columns, group_col="group"):
+    """``{group label: {column: value}}`` from a per-fly table (one row per fly,
+    e.g. :func:`clockwork.core.facets.fly_factor_table`). Each group's values are
+    those of its first fly; values are strings."""
+    cols = [c for c in columns if c in table.columns]
+    first = table.drop_duplicates(subset=[group_col])
+    return {
+        str(row[group_col]): {c: str(row[c]) for c in cols} for _, row in first.iterrows()
+    }
+
+
+def matched_controls(meta, column, value, match_on=None):
+    """Pair every group with the control group that matches it.
+
+    ``meta`` is ``{group: {column: value}}`` (:func:`group_meta`). A group's
+    control is the group whose ``column`` is ``value`` and whose ``match_on``
+    columns (default: every other column in ``meta``) equal the group's own — so
+    with groups by genotype, sex and temperature and ``genotype = mitoGFP``, each
+    group is paired with mitoGFP of the same sex and temperature.
+
+    Returns ``{group: control group or None}``; a control maps to itself, and a
+    group with no matching control maps to None. Raises ``ValueError`` when two
+    control groups share one ``match_on`` key, since the pairing would be
+    ambiguous.
+    """
+    column, value = str(column), str(value)
+    cols = list(dict.fromkeys(c for m in meta.values() for c in m))
+    if column not in cols:
+        raise ValueError(f"{column!r} is not one of the grouping columns {cols}")
+    if match_on is None:
+        match_on = [c for c in cols if c != column]
+    match_on = [str(c) for c in match_on]
+    missing = [c for c in match_on if c not in cols]
+    if missing:
+        raise ValueError(f"match_on columns {missing} are not among the grouping columns {cols}")
+    by_key = {}
+    for grp, m in meta.items():
+        if m.get(column) == value:
+            by_key.setdefault(tuple(m.get(c) for c in match_on), []).append(grp)
+    ambiguous = {k: v for k, v in by_key.items() if len(v) > 1}
+    if ambiguous:
+        raise ValueError(
+            f"More than one {value!r} group shares the same {match_on} key: "
+            f"{ambiguous}. The control would be ambiguous — add the distinguishing "
+            "column to the grouping."
+        )
+    return {
+        grp: by_key.get(tuple(m.get(c) for c in match_on), [None])[0] for grp, m in meta.items()
+    }
+
+
 def get_group_columns(ds):
     """Return the list of metadata columns currently defining ``ds['group']`` (read
     from ``ds.attrs['group_columns']``), robust to netCDF's single-element-list →

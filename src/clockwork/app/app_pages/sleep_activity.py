@@ -37,7 +37,7 @@ import streamlit as st
 
 from clockwork.app import export_helpers as ex
 from clockwork.app.analysis_detection import detect_analyses
-from clockwork.app.ui import charts, facet_panels, sleep_run
+from clockwork.app.ui import charts, facet_panels, sleep_run, stats_runs
 from clockwork.app.ui import stats as stats_ui
 from clockwork.app.ui.filters import DISPLAY_GROUPS_KEY, bin_size_sidebar, group_filter_sidebar
 from clockwork.app.ui.guards import require_dataset
@@ -139,7 +139,8 @@ def _cached_summary_table(
 
 @st.cache_data(show_spinner=False, max_entries=16)
 def _cached_bout_duration_lines(
-    fp, _ds, method, selected_genotypes, selected_temperatures, show_individual, family
+    fp, _ds, method, selected_genotypes, selected_temperatures, show_individual, family,
+    control_items=None, control_label=None,
 ):
     """Compute the per-fly bout-duration curves, the per-fly summary and the
     group-comparison test, then render them — the same numbers drive the plot and
@@ -178,6 +179,8 @@ def _cached_bout_duration_lines(
             "group",
             family,
             measure="Geometric mean bout duration (min)",
+            control=dict(control_items) if control_items else None,
+            control_label=control_label,
         )
         if not curves_df.empty
         else None
@@ -299,11 +302,10 @@ else:
 # metadata columns chosen at import, not on separate per-genotype /
 # per-temperature axes. Selecting a subset narrows every plot below.
 _grp_cols = dam_utilities.get_group_columns(ds)
-_group_vals, _all_groups, selected_groups, ds = group_filter_sidebar(
+_group_vals, _all_groups, selected_groups, _ = group_filter_sidebar(
     ds,
     key=DISPLAY_GROUPS_KEY,
     label="Groups",
-    subset=True,
     help=(
         "Groups are defined by the metadata column(s) chosen at import"
         + (f": {', '.join(_grp_cols)}." if _grp_cols else ".")
@@ -319,7 +321,20 @@ bin_size = bin_size_sidebar(key="viz_bin_size")
 # Panels: one graph per genotype (say) with temperatures compared inside it. Off
 # by default, when every figure below draws as it always has.
 facet_spec, _facet_table = facet_panels.facet_controls(ds)
-_facet_panels = facets.resolve_panels(_facet_table, facet_spec) if facet_spec.active else None
+stats_settings = stats_ui.statistics_sidebar(ds, facet_spec)
+# The selected groups, plus any control they are tested against that the filter
+# hides; everything below draws and tests these flies.
+_shown_groups, _added_controls = stats_ui.with_controls(
+    stats_settings, _facet_table, selected_groups, facet_spec
+)
+if len(_shown_groups) < len(_all_groups):
+    ds = ex.only_groups(ds, _shown_groups)
+    _facet_table = facets.fly_factor_table(ds)
+_facet_panels = (
+    facets.resolve_panels(_facet_table, stats_ui.control_first(facet_spec, stats_settings))
+    if facet_spec.active
+    else None
+)
 _facet_colours = (
     facets.facet_colours(facets.layout_levels(_facet_panels)) if _facet_panels else None
 )
@@ -386,6 +401,16 @@ _summary_subhead_suffix = (
 #: activity and sleep totals (and their exports) always describe the same hours.
 _CUSTOM_WINDOW_KEY = "_sleep_activity_custom_zt"
 _DEFAULT_CUSTOM_WINDOW = (0.0, 6.0)
+#: Whether the custom window is in use at all; off by default, and shared by both
+#: tabs like the window itself.
+_CUSTOM_ON_KEY = "_sleep_activity_custom_on"
+
+
+def _custom_window():
+    """The applied custom window, or None while it is switched off."""
+    if not st.session_state.get(_CUSTOM_ON_KEY, False):
+        return None
+    return tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW))
 
 
 def _window_label(window):
@@ -395,11 +420,23 @@ def _window_label(window):
 
 
 def _custom_window_form(key):
-    """The custom window's start/end and an Update graph button, in a form.
+    """A switch for the custom window, then its start/end and an Update graph
+    button, in a form.
 
     A form so the totals redraw once, when the button is pressed, rather than on
-    every click of a number input. Returns the window last applied.
+    every click of a number input. Returns the window last applied, or None while
+    the switch is off.
     """
+    widget = f"{key}_custom_on"
+    st.toggle(
+        "Custom ZT window",
+        value=st.session_state.get(_CUSTOM_ON_KEY, False),
+        key=widget,
+        on_change=lambda: st.session_state.__setitem__(_CUSTOM_ON_KEY, st.session_state[widget]),
+        help="Add a fourth panel with the totals over hours you choose.",
+    )
+    if not st.session_state.get(_CUSTOM_ON_KEY, False):
+        return None
     applied = tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW))
     with st.form(f"{key}_custom_window_form", border=False):
         c1, c2, c3 = st.columns(3, vertical_alignment="bottom")
@@ -449,7 +486,6 @@ def _totals_violins(variable, y_label, key):
     mean IS their mean — so the distribution costs only the drawing.
     """
     window = _custom_window_form(key)
-    _custom_label = _window_label(window)
     per_fly = _cached_per_fly_summary(
         dataset_fingerprint(ds),
         ds,
@@ -472,8 +508,9 @@ def _totals_violins(variable, y_label, key):
         ("All Day", "Total"),
         ("Day Only", "Subjective day" if _dd else "Day"),
         ("Night Only", "Subjective night" if _dd else "Night"),
-        (plotting.CUSTOM_PERIOD, f"Custom ({_custom_label})"),
     ]
+    if window is not None:
+        panels.append((plotting.CUSTOM_PERIOD, f"Custom ({_window_label(window)})"))
     if _facet_panels:
         # Faceted, the three periods would be three rows of panels each. One period
         # at a time keeps the panels side by side and the page readable.
@@ -492,7 +529,8 @@ def _totals_violins(variable, y_label, key):
         ) or panels[0][0]
         pick = _label_of[_col]
         results = group_stats.per_panel(
-            per_fly, _col, _facet_panels, _family, measure=pick
+            per_fly, _col, _facet_panels, _family, measure=pick,
+            control=stats_settings.panel_control,
         )
         pairs = plotting.faceted_violins(
             per_fly,
@@ -514,17 +552,26 @@ def _totals_violins(variable, y_label, key):
         )
     else:
         # One group order for all three, so the columns line up across the panels.
-        _order = sorted(per_fly["Group"].astype(str).unique())
+        _control = stats_ui.control_map(stats_settings, _facet_table)
+        _order = stats_ui.control_order(sorted(per_fly["Group"].astype(str).unique()), _control)
         # Side by side. Full width each, the panels were so broad that comparing a
         # group's day against its night meant scrolling between them — which is the
         # comparison the split into panels exists to make easy.
-        _cols = st.columns(len(panels))
-        results = []
+        # Tested before the columns are laid out, so a progress bar for a slow run
+        # (many groups) sits above the graphs rather than inside the first one.
+        results = stats_runs.compare_columns(
+            per_fly, [c for c, _ in panels], "Group", _family,
+            order=_order, measures=[n for _, n in panels],
+            control=_control, control_label=stats_settings.value,
+        )
+        # With many groups a quarter of the page leaves no room for their names, so
+        # the panels stack full width instead.
+        _cols = (
+            st.columns(len(panels)) if len(_order) <= 12
+            else [st.container() for _ in panels]
+        )
         for i, (col, name) in enumerate(panels):
-            result = group_stats.compare_frame(
-                per_fly, col, "Group", _family, order=_order, measure=name
-            )
-            results.append(result)
+            result = results[i]
             fig, _ = plotting.group_violins(
                 per_fly,
                 col,
@@ -536,6 +583,7 @@ def _totals_violins(variable, y_label, key):
             )
             with _cols[i]:
                 charts.plotly_chart(fig, width="stretch", theme=None)
+    stats_ui.hidden_control_caption(_added_controls)
     stats_ui.notice(results)
 
     # The totals, the per-fly values behind them and these tests are saved with
@@ -561,7 +609,7 @@ if tab_activity.open:
                 "activity",
                 key="dl_act",
                 bin_minutes=bin_size,
-                custom_window=tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW)),
+                custom_window=_custom_window(),
                 help="Daily totals and ZT-binned activity, per fly and as group Mean, SD "
                 "and N, with the statistics on the figures and a Parameters sheet. The "
                 "same workbook as Save & export → Export data, for the flies and epoch "
@@ -604,7 +652,7 @@ if tab_sleep.open:
                 "sleep",
                 key="dl_sleep",
                 bin_minutes=bin_size,
-                custom_window=tuple(st.session_state.get(_CUSTOM_WINDOW_KEY, _DEFAULT_CUSTOM_WINDOW)),
+                custom_window=_custom_window(),
                 help="Daily sleep totals and ZT-binned sleep, per fly and as group Mean, "
                 "SD and N, with the statistics on the figures and a Parameters sheet. "
                 "The same workbook as Save & export → Export data, for the flies and "
@@ -656,8 +704,11 @@ if tab_sleep.open:
                     tuple(selected_temperatures) if selected_temperatures else None,
                     bout_show_individual,
                     stats_ui.family(group_stats.RANK),
+                    tuple(sorted((stats_ui.control_map(stats_settings, _facet_table) or {}).items(), key=str)) or None,
+                    stats_settings.value,
                 )
                 charts.plotly_chart(bout_fig, width="stretch", theme=None)
+                stats_ui.hidden_control_caption(_added_controls)
                 stats_ui.notice([bout_stats])
                 if bout_stats is not None and bout_stats.k >= 3 and bout_stats.pairs:
                     with st.expander("Pairwise comparisons"):

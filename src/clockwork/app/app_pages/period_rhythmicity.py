@@ -29,6 +29,7 @@ from clockwork.app.period_views import (
     scalograms_tab,
 )
 from clockwork.app.ui import facet_panels
+from clockwork.app.ui import stats as stats_ui
 from clockwork.app.ui.filters import DISPLAY_GROUPS_KEY, group_filter_sidebar
 from clockwork.app.ui.guards import require_dataset, warn_if_uncurated
 from clockwork.app.ui.period_context import dd_record_days, render_period_row, render_phase_picker
@@ -61,6 +62,7 @@ if len(_kept):
 # layout (every figure tab reads it).
 _, _, selected_groups, _ = group_filter_sidebar(ds, key=DISPLAY_GROUPS_KEY)
 facet_spec, facet_table = facet_panels.facet_controls(period_ds)
+stats_settings = stats_ui.statistics_sidebar(period_ds, facet_spec)
 
 ctx = PeriodContext(
     ds=ds,
@@ -75,6 +77,7 @@ ctx = PeriodContext(
     facet_spec=facet_spec,
     facet_table=facet_table,
     selected_groups=list(selected_groups),
+    stats=stats_settings,
 )
 
 # Lazy tabs: only the open one runs, and the key keeps it open across the rerun

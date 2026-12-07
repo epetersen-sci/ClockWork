@@ -123,6 +123,7 @@ def init_text(out: Path, metadata=None, monitors=None) -> str:
         "  # dataset: true",
         "  # qc_report: true",
         "  # group_stats: recommended   # recommended | welch | rank",
+        "  # group_stats_control: {column: genotype, value: w1118}   # test each group vs its control",
         "",
     ]
     return "\n".join(lines)

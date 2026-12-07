@@ -98,6 +98,9 @@ def render(ctx):
 
     st.markdown("#### Per-fly periods")
     summary = _build_period_summary_df(dataset_fingerprint(period_ds), period_ds)
+    groups, _ = by_condition.shown_groups(ctx)
+    if groups and "Group" in summary:
+        summary = summary[summary["Group"].isin(set(groups))]
     st.dataframe(summary, width="stretch", height=300)
     # The Period workbook — the same builder as Save & export → Export data: each
     # method's period, strength and call per fly; the group mean period over each
