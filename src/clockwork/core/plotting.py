@@ -5325,13 +5325,22 @@ def add_group_stats(
         # string of width — "abde bcde abde" read as "abdebcdeabde" side by side.
         upright = slots * longest > LETTERS_SIDE_BY_SIDE
         size = 11 if upright else int(np.clip(round(260 / (slots * max(longest, 1))), 10, 16))
-        for g in stats.groups:
-            if g in x_of and stats.letters.get(g):
-                fig.add_annotation(
-                    x=x_of[g], y=y, text=stats.letters[g], showarrow=False,
-                    yanchor="bottom", textangle=-90 if upright else 0,
-                    font=dict(size=size, color="#222222"), name="group_letters", **sub,
-                )
+        letters = [
+            dict(
+                x=x_of[g], y=y, text=stats.letters[g], showarrow=False,
+                yanchor="bottom", textangle=-90 if upright else 0,
+                font=dict(size=size, color="#222222"), name="group_letters",
+            )
+            for g in stats.groups
+            if g in x_of and stats.letters.get(g)
+        ]
+        if sub:
+            for a in letters:
+                fig.add_annotation(**a, **sub)
+        else:
+            # In one assignment: add_annotation re-validates every annotation already
+            # on the figure, so one call per group was quadratic (84 groups, ~1.4 s).
+            fig.layout.annotations = tuple(fig.layout.annotations) + tuple(letters)
         # Upright letters stand ~one character-width per letter above y.
         top = y + (0.05 + 0.05 * longest if upright else 0.08) * span
     else:

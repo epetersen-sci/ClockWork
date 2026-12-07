@@ -333,6 +333,7 @@ def save_workbook_button(
     import streamlit as st
 
     from clockwork.app.data_export_view import export_folder
+    from clockwork.app.ui import stats_runs
     from clockwork.core.dataset_meta import PHASE_DD, PHASE_LD, dataset_phase
     from clockwork.pipeline import workbooks
 
@@ -353,6 +354,8 @@ def save_workbook_button(
                     bin_minutes=int(bin_minutes), custom_window=custom_window, other_epoch=other_epoch,
                     control=_stats_control(),
                 ),
+                # The tests this page has already drawn, not a second run of them.
+                compare_frame=stats_runs.compare_frame,
             )
             workbooks.write_workbook(path, sheets)
             _remember(key, f"Saved {len(sheets)} sheet(s) to `{path}`")
