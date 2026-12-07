@@ -105,12 +105,13 @@ def _statistics_sidebar(ds, facet_spec, *, compare):
     box.subheader("Statistics")
     show = box.toggle(
         "Show statistics on graphs",
-        value=True,
+        value=False,
         key=charts.SHOW_STATS_KEY,
         persist_state="session",
         help="Stars, brackets, letters and the name of the test, drawn on the "
-        "figures. Off hides them; the result is still written under each figure "
-        "and in its saved workbook. Saved images match what is shown.",
+        "figures. Off (the default) hides them; the tests still run, and their "
+        "results are still written under each figure and in its saved workbook. "
+        "Saved images match what is shown.",
     )
     if not compare or not show:
         return _current(ds, facet_spec, show=bool(show), compare=compare)

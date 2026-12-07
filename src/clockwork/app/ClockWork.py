@@ -39,7 +39,7 @@ if __name__ == "__main__":
         initial_sidebar_state="expanded",
     )
 
-    from clockwork.app.ui import charts
+    from clockwork.app.ui import charts, stats_runs
     from clockwork.app.ui.state import init_session_state
 
     init_session_state()
@@ -144,7 +144,11 @@ if __name__ == "__main__":
     # The router owns the page title, so pages carry no st.header of their own.
     st.title(page.title, icon=page.icon)
     charts.forget_figures_note_on_page_change(page.url_path)
-    page.run()
+    # Every group test the page runs (figures, facet panels, save buttons) goes
+    # through the session's cache, with a progress bar and worker processes for
+    # the slow ones (ui/stats_runs.py). Set here, once, so no page has to ask.
+    with stats_runs.route():
+        page.run()
 
     # After the body, so it has seen every figure the page drew — and so the offer
     # appears in the same place on every page instead of each one placing its own.

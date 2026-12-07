@@ -37,7 +37,7 @@ import streamlit as st
 
 from clockwork.app import export_helpers as ex
 from clockwork.app.analysis_detection import detect_analyses
-from clockwork.app.ui import charts, facet_panels, sleep_run, stats_runs
+from clockwork.app.ui import charts, facet_panels, sleep_run
 from clockwork.app.ui import stats as stats_ui
 from clockwork.app.ui.filters import DISPLAY_GROUPS_KEY, bin_size_sidebar, group_filter_sidebar
 from clockwork.app.ui.guards import require_dataset
@@ -559,11 +559,13 @@ def _totals_violins(variable, y_label, key):
         # comparison the split into panels exists to make easy.
         # Tested before the columns are laid out, so a progress bar for a slow run
         # (many groups) sits above the graphs rather than inside the first one.
-        results = stats_runs.compare_columns(
-            per_fly, [c for c, _ in panels], "Group", _family,
-            order=_order, measures=[n for _, n in panels],
-            control=_control, control_label=stats_settings.value,
-        )
+        results = [
+            group_stats.compare_frame(
+                per_fly, col, "Group", _family, order=_order, measure=name,
+                control=_control, control_label=stats_settings.value,
+            )
+            for col, name in panels
+        ]
         # With many groups a quarter of the page leaves no room for their names, so
         # the panels stack full width instead.
         _cols = (

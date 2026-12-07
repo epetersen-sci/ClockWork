@@ -189,8 +189,9 @@ SHOW_STATS_KEY = "show_figure_stats"
 
 
 def show_stats():
-    """Whether figures keep their statistics marks (on unless switched off)."""
-    return bool(st.session_state.get(SHOW_STATS_KEY, True))
+    """Whether figures keep their statistics marks (off unless switched on; the
+    tests run either way)."""
+    return bool(st.session_state.get(SHOW_STATS_KEY, False))
 
 
 def plotly_chart(fig, *, filename=None, scale=DEFAULT_SCALE, **kwargs):

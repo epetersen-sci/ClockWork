@@ -117,6 +117,15 @@ class TestStatsSwitch:
         charts.plotly_chart(_violins(GENOTYPES, ["abde", "bcde"] * 7))
         assert bool(_letters(drawn[0])) is shown
 
+    def test_marks_are_off_until_switched_on(self, monkeypatch):
+        from clockwork.app.ui import charts
+
+        drawn = []
+        monkeypatch.setattr(charts.st, "plotly_chart", lambda fig, **kw: drawn.append(fig))
+        monkeypatch.setattr(charts.st, "session_state", {})
+        charts.plotly_chart(_violins(GENOTYPES, ["abde", "bcde"] * 7))
+        assert not _letters(drawn[0])
+
 
 class TestLegendBelow:
     """A horizontal legend under the plot gets room for every row it has."""

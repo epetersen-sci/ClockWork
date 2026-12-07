@@ -28,7 +28,6 @@ Shape, everywhere
 
 from __future__ import annotations
 
-import contextvars
 import datetime as _dt
 import json
 import re
@@ -124,13 +123,6 @@ class Sheets:
 # that write group sheets, since a test compares groups.
 
 
-#: What runs a workbook's group tests, when :func:`build_workbook` is given one in
-#: place of ``group_stats.compare_frame`` (same arguments, same result). The app
-#: passes one that reuses the tests its page has already run: with many groups a
-#: Games-Howell test takes about a minute, and the page has just drawn them.
-_COMPARE_FRAME = contextvars.ContextVar("workbook_compare_frame", default=None)
-
-
 def _family(options, recommended):
     from clockwork.core import group_stats
 
@@ -172,7 +164,7 @@ def _compare(sheets, options, df, col, recommended, measure, *, group_col="Group
     order = sorted({str(g) for g in df[group_col].dropna()})
     frame = df.assign(**{group_col: df[group_col].astype(str)})
     sheets.test(
-        (_COMPARE_FRAME.get() or group_stats.compare_frame)(
+        group_stats.compare_frame(
             frame, col, group_col, _family(options, recommended), order=order, measure=measure,
             control=control, control_label=_control_label(options),
         )
@@ -1125,11 +1117,11 @@ def _sheet_names(names):
     return out
 
 
-def build_workbook(ds, key, options=None, *, compare_frame=None):
+def build_workbook(ds, key, options=None):
     """``[(sheet name, DataFrame)]`` for one analysis, ending with Parameters.
 
-    ``compare_frame`` runs the group tests in place of
-    ``group_stats.compare_frame``, which it must match in arguments and result.
+    Its group tests are ``group_stats``', so in the app they reuse the results
+    the page has just drawn (``group_stats.RUNNER``).
 
     Raises ``ValueError`` when ``ds`` holds nothing to export for ``key``.
     """
@@ -1140,11 +1132,7 @@ def build_workbook(ds, key, options=None, *, compare_frame=None):
         raise ValueError(f"{analysis.label}: {reason}")
     if options.control and options.control_map is None:
         options = replace(options, control_map=control_map_for(ds, options.control))
-    token = _COMPARE_FRAME.set(compare_frame)
-    try:
-        sheets = analysis.build(ds, options)
-    finally:
-        _COMPARE_FRAME.reset(token)
+    sheets = analysis.build(ds, options)
     if options.group and sheets.stats:
         from clockwork.core import group_stats
 
