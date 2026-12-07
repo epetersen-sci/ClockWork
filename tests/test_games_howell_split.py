@@ -96,3 +96,41 @@ def test_another_scikit_posthocs_release_is_called_directly(monkeypatch):
     ref = sp.posthoc_games_howell(long, val_col="value", group_col="group")
     names = list(samples)
     pd.testing.assert_frame_equal(got, ref.reindex(index=names, columns=names), check_exact=True)
+
+
+@same_release
+def test_the_app_route_gives_bit_identical_results(monkeypatch):
+    """Through the app's route, at a size that takes the slow path for real (30
+    groups, 435 pairs on worker processes), compare_groups returns exactly what
+    it returns on its own: every p-value and letter, to the last bit."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from clockwork.app.ui import stats_runs
+
+    bars = []
+
+    @contextmanager
+    def spinner(*a, **k):
+        yield
+
+    bar = SimpleNamespace(progress=lambda v, text=None: bars.append(v), empty=lambda: None)
+    monkeypatch.setattr(
+        stats_runs, "st",
+        SimpleNamespace(session_state={}, progress=lambda v, text=None: bar, spinner=spinner),
+    )
+    monkeypatch.setattr(stats_runs, "_sf_here", lambda *a: pytest.fail("the workers were not used"))
+    long = _long(6, 30, n_lo=4)
+    samples = {g: d["value"].to_numpy() for g, d in long.groupby("group", sort=False)}
+    assert stats_runs.SLOW_PAIRS <= 30 * 29 // 2
+
+    plain = gs.compare_groups(samples, gs.WELCH)
+    with stats_runs.route():
+        routed = gs.compare_groups(samples, gs.WELCH)
+    assert plain.pairs and bars and bars[-1] == 1.0
+    assert (routed.groups, routed.letters, routed.df) == (plain.groups, plain.letters, plain.df)
+    assert [p[:2] for p in routed.pairs] == [p[:2] for p in plain.pairs]
+    np.testing.assert_array_equal(
+        [routed.statistic, routed.pvalue, *(p[2] for p in routed.pairs)],
+        [plain.statistic, plain.pvalue, *(p[2] for p in plain.pairs)],
+    )

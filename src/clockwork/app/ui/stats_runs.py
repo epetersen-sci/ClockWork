@@ -1,37 +1,44 @@
 """Run the app's group comparisons once, remember them, and show progress.
 
-The tests themselves are :func:`clockwork.core.group_stats.compare_frame`, which
-calls statsmodels, scipy and scikit-posthocs unchanged. This module only decides
-WHEN they run.
+The tests are :mod:`clockwork.core.group_stats`, which calls statsmodels, scipy
+and scikit-posthocs unchanged. This module only decides WHEN they run. The app's
+entry point (``ClockWork.py``) wraps every page in :func:`route`, which sets
+:data:`group_stats.RUNNER <clockwork.core.group_stats.RUNNER>` for the run, so
+every page's tests come through here: the figures, the facet panels and the
+save-workbook buttons alike. Without it (the CLI, the pipeline) group_stats
+computes directly.
 
 Why it exists: Games-Howell gets each pair's p-value from
 ``scipy.stats.studentized_range``, which runs its own numerical integral for
 every pair, about 20 ms each. A figure of k groups has k(k-1)/2 pairs, so 84
-groups is 3,486 integrals, roughly a minute for one figure. Before this module a
-page ran those tests again on every rerun (a widget change, a tab switch), its
+groups is 3,486 integrals, roughly a minute for one figure. Without this a page
+ran those tests again on every rerun (a widget change, a tab switch), its
 save-workbook button ran them all a second time, and nothing showed while it
 waited.
 
 So:
 
 * **Remembered.** A result is kept for the session, keyed on what was tested:
-  the group labels and values, the group order, the test family and any other
-  test option (a control, say). Not on the labels the result is shown under, so
-  a page's figure and its workbook share one test even though the workbook calls
+  the values in each group, the group order, the test family and any other test
+  option (the controls, say). Not on the labels the result is shown under, so a
+  page's figure and its workbook share one test even though the workbook calls
   the measure "Activity All Day (LD)" and the figure "Total". Changing the group
   selection or the bin size changes the values, so those rerun.
 * **On every core.** A slow test's pairs are split into chunks and their
   p-values computed in worker processes, one per core but one
   (:mod:`clockwork.core.games_howell_split`: scikit-posthocs' own lines, the
   same scipy call per pair, bit-for-bit the same result). Threads would not help:
-  scipy holds the interpreter lock while it integrates.
+  scipy holds the interpreter lock while it integrates. The workers start with
+  the run's first slow test and stop when the run ends.
 * **Visible.** When the work is slow, a progress bar counts the pairs compared
-  and a spinner shows the time elapsed.
+  and a spinner shows the time elapsed. A share-of-flies test (its Monte Carlo
+  omnibus takes seconds with many groups) shows the spinner alone. Tests
+  against a control are one quick test per group: they show nothing.
 """
 
 from __future__ import annotations
 
-import dataclasses
+import copy
 import hashlib
 import os
 import sys
@@ -47,49 +54,124 @@ from clockwork.core import games_howell_split
 from clockwork.core import group_stats as gs
 
 _CACHE_KEY = "_group_stats_results"
-#: Results kept per session; the oldest is dropped beyond this.
+#: Results kept per session; the least recently used is dropped beyond this.
 _MAX_ENTRIES = 64
 #: From this many pairs a Games-Howell post-hoc takes seconds (about 20 ms a
 #: pair), which is when the work goes to worker processes and progress is shown.
 #: Dunn's test (the rank family) is fast at any size.
 SLOW_PAIRS = 300
+#: group_stats' ``kind`` for an all-groups share-of-flies test.
+_PROPORTIONS = "proportions"
 
 
-def _frozen(value):
-    """A stable, hashable stand-in for a test option (dicts in any order)."""
-    if isinstance(value, dict):
-        return tuple(sorted(((str(k), _frozen(v)) for k, v in value.items())))
-    if isinstance(value, (list, tuple)):
-        return tuple(_frozen(v) for v in value)
-    return value if isinstance(value, (str, int, float, bool, type(None))) else repr(value)
+@contextmanager
+def route():
+    """Send every group_stats test of this script run through :func:`_Run`."""
+    run = _Run()
+    token = gs.RUNNER.set(run)
+    try:
+        yield run
+    finally:
+        gs.RUNNER.reset(token)
+        run.close()
 
 
-def _key(df, col, group_col, family, order, options):
-    # The values only: hash_pandas_object leaves the column names out.
-    values = pd.util.hash_pandas_object(
-        df[[group_col, col]].assign(**{group_col: df[group_col].astype(str)}), index=False
-    )
-    digest = hashlib.sha1(values.to_numpy().tobytes()).hexdigest()
-    return (digest, family, tuple(order) if order is not None else None, _frozen(options))
+def _feed(h, value):
+    """Hash ``value`` (group_stats' ``inputs``) into ``h``, type by type."""
+    if isinstance(value, np.ndarray):
+        h.update(f"a{value.dtype.str}{value.shape}".encode())
+        h.update(np.ascontiguousarray(value).tobytes())
+    elif isinstance(value, pd.DataFrame):
+        h.update(f"f{list(map(str, value.columns))}{list(map(str, value.dtypes))}".encode())
+        h.update(pd.util.hash_pandas_object(value, index=False).to_numpy().tobytes())
+    elif isinstance(value, (tuple, list)):
+        h.update(f"t{len(value)}(".encode())
+        for v in value:
+            _feed(h, v)
+        h.update(b")")
+    else:
+        h.update(f"{type(value).__name__}:{value!r};".encode())
 
 
-def _n_groups(df, group_col, order):
-    return len(order) if order is not None else df[group_col].astype(str).nunique()
+def _digest(inputs):
+    h = hashlib.sha1()
+    _feed(h, inputs)
+    return h.hexdigest()
 
 
-def _is_slow(df, group_col, family, order, options):
-    # Against a control there is no Games-Howell: one test per group, fast.
-    if options.get("control") is not None:
-        return False
-    k = _n_groups(df, group_col, order)
-    return family == gs.WELCH and k * (k - 1) // 2 >= SLOW_PAIRS
+class _Run:
+    """group_stats' runner for one script run: the session's results, and worker
+    processes for the slow tests, started on the first and closed by
+    :meth:`close`."""
 
+    def __init__(self):
+        self._pool = None
+        self._workers = max(1, (os.cpu_count() or 2) - 1)
+        self._no_pool = False
 
-def _labelled(result, measure, panel):
-    """The cached result under this caller's own labels."""
-    if result is None:
-        return None
-    return dataclasses.replace(result, measure=measure, panel=panel)
+    def __call__(self, kind, inputs, compute, n_pairs):
+        cache = st.session_state.setdefault(_CACHE_KEY, {})
+        key = (kind, _digest(inputs))
+        if key in cache:
+            cache[key] = cache.pop(key)  # the most recently used, last
+        else:
+            if n_pairs >= SLOW_PAIRS:
+                result = self._with_progress(compute, n_pairs)
+            elif kind == _PROPORTIONS:
+                # Spinners appear only after half a second: none for a quick one.
+                with st.spinner("Comparing the share of flies across groups…", show_time=True):
+                    result = compute()
+            else:
+                result = compute()
+            cache[key] = copy.deepcopy(result)
+            while len(cache) > _MAX_ENTRIES:
+                cache.pop(next(iter(cache)))
+        # A copy: a caller may change what it is given (Holm adjusts in place).
+        return copy.deepcopy(cache[key])
+
+    def _pool_or_none(self):
+        if self._pool is None and not self._no_pool:
+            try:
+                self._pool = ProcessPoolExecutor(max_workers=self._workers)
+            except Exception:
+                self._no_pool = True  # no worker processes to be had: scipy here
+        return self._pool
+
+    def close(self):
+        if self._pool is not None:
+            self._pool.shutdown(cancel_futures=True)
+            self._pool = None
+
+    def _with_progress(self, compute, n_pairs):
+        """One slow test, its pairs spread over worker processes; the bar counts
+        pairs."""
+        k = int(round((1 + (1 + 8 * n_pairs) ** 0.5) / 2))
+        state = {"pairs": 0}
+
+        def show():
+            bar.progress(
+                min(state["pairs"] / n_pairs, 1.0),
+                text=f"Statistics: {k} groups — {state['pairs']:,} of {n_pairs:,} pairs compared",
+            )
+
+        bar = st.progress(0.0)
+        show()
+        with st.spinner(
+            "Running Welch ANOVA + Games-Howell. With this many groups it takes a while; "
+            "the results are kept, so this runs once for these settings.",
+            show_time=True,
+        ):
+            pool = self._pool_or_none()
+            split = _split_sf(pool, self._workers, state, show) if pool is not None else None
+            token = games_howell_split.SPLIT_SF.set(split)
+            try:
+                result = compute()
+            finally:
+                games_howell_split.SPLIT_SF.reset(token)
+            state["pairs"] = n_pairs  # done, whether or not a post-hoc ran
+            show()
+        bar.empty()
+        return result
 
 
 @contextmanager
@@ -101,7 +183,7 @@ def _workers_skip_page():
     ``__main__``. Left alone, every worker re-ran the page, failed without a
     session (no dataset) and took the pool down with it. Workers start inside
     ``submit``, so for that moment ``__main__`` is an empty module and they
-    import only what ``_run`` needs.
+    import only what ``sf_chunk`` needs.
     """
     page = sys.modules.get("__main__")
     sys.modules["__main__"] = types.ModuleType("__main__")
@@ -109,101 +191,6 @@ def _workers_skip_page():
         yield
     finally:
         sys.modules["__main__"] = page
-
-
-def _run(frame, col, group_col, family, order, options):
-    """One comparison. Module-level so a worker process can import it."""
-    return gs.compare_frame(frame, col, group_col, family, order=order, **options)
-
-
-def compare_columns(per_fly, columns, group_col, family, *, order=None, measures=None, **options):
-    """:func:`group_stats.compare_frame` for each of ``columns`` of ``per_fly``,
-    one result per column in the same order, each labelled with its entry of
-    ``measures``. ``options`` go to ``compare_frame`` as they are.
-
-    Results already computed this session are reused. The rest run together,
-    with a progress bar when they are slow enough to need one.
-    """
-    measures = list(measures) if measures is not None else list(columns)
-    panel = options.pop("panel", None)
-    cache = st.session_state.setdefault(_CACHE_KEY, {})
-    keys = [_key(per_fly, c, group_col, family, order, options) for c in columns]
-    jobs, queued = [], set()
-    for i, (c, key) in enumerate(zip(columns, keys)):
-        if key not in cache and key not in queued:
-            queued.add(key)
-            jobs.append((i, per_fly[[group_col, c]], c))
-
-    if jobs and not _is_slow(per_fly, group_col, family, order, options):
-        for i, frame, col in jobs:
-            cache[keys[i]] = _run(frame, col, group_col, family, order, options)
-    elif jobs:
-        _run_with_progress(jobs, keys, cache, per_fly, group_col, family, order, options)
-
-    out = [_labelled(cache[k], m, panel) for k, m in zip(keys, measures)]
-    while len(cache) > _MAX_ENTRIES:
-        cache.pop(next(iter(cache)))
-    return out
-
-
-def compare_frame(df, value_col, group_col, family, *, order=None, measure=None, **options):
-    """:func:`group_stats.compare_frame`, remembered: the same arguments and the
-    same result, reusing a test this session has already run on the same values.
-
-    Handed to :func:`clockwork.pipeline.workbooks.build_workbook` by the pages'
-    save buttons, so a workbook reuses the tests its page has just drawn.
-    """
-    if df is None or df.empty or value_col not in df.columns:
-        return None
-    return compare_columns(
-        df, [value_col], group_col, family, order=order, measures=[measure], **options
-    )[0]
-
-
-def _run_with_progress(jobs, keys, cache, per_fly, group_col, family, order, options):
-    """The slow tests, one after another, each with its pairs spread over worker
-    processes; the bar counts pairs."""
-    k = _n_groups(per_fly, group_col, order)
-    n_pairs = max(k * (k - 1) // 2, 1)
-    total = len(jobs)
-    state = {"test": 0, "pairs": 0}
-
-    def show():
-        test = f"test {state['test'] + 1} of {total}, " if total > 1 else ""
-        bar.progress(
-            min((state["test"] + state["pairs"] / n_pairs) / total, 1.0),
-            text=f"Statistics: {test}{k} groups — {state['pairs']:,} of {n_pairs:,} "
-            "pairs compared",
-        )
-
-    bar = st.progress(0.0)
-    show()
-    with st.spinner(
-        "Running Welch ANOVA + Games-Howell. With this many groups it takes a while; "
-        "the results are kept, so this runs once for these settings.",
-        show_time=True,
-    ):
-        workers = max(1, (os.cpu_count() or 2) - 1)
-        try:
-            pool = ProcessPoolExecutor(max_workers=workers)
-        except Exception:
-            pool = None  # no worker processes to be had: scipy in this process
-        try:
-            for n, (i, frame, col) in enumerate(jobs):
-                state.update(test=n, pairs=0)
-                show()
-                split = _split_sf(pool, workers, state, show) if pool is not None else None
-                token = games_howell_split.SPLIT_SF.set(split)
-                try:
-                    cache[keys[i]] = _run(frame, col, group_col, family, order, options)
-                finally:
-                    games_howell_split.SPLIT_SF.reset(token)
-                state["pairs"] = n_pairs  # done, whether or not a post-hoc ran
-                show()
-        finally:
-            if pool is not None:
-                pool.shutdown(cancel_futures=True)
-    bar.empty()
 
 
 #: Chunks of pairs per worker. Several each keep every core busy to the end and

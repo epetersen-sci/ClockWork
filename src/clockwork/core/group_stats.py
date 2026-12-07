@@ -25,12 +25,17 @@ Against a control (:func:`compare_to_control`) the question is each group vs
 its own control rather than every pair: one two-group test per group (Welch's
 t-test, Mann-Whitney U or Fisher's exact test), Holm-adjusted across the groups
 that share a control, with stars above each group that differs from it.
+
+The app routes the tests through :data:`RUNNER` (``clockwork.app.ui.stats_runs``:
+a session cache, a progress bar, Games-Howell's pairs on every core). Unset, as
+in the CLI and the pipeline, every function computes its result directly.
 """
 
 from __future__ import annotations
 
+import contextvars
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -64,6 +69,32 @@ FFH_RESAMPLES = 99_999
 FFH_SEED = 0
 
 LETTERS_TEST = "Compact letter display"
+
+#: What runs the tests of :func:`compare_groups`, :func:`compare_to_control`,
+#: :func:`compare_proportions` and :func:`vs_control` (and so of
+#: :func:`compare_frame` and :func:`per_panel`), when set: called as
+#: ``runner(kind, inputs, compute, n_pairs)`` and returning ``compute()``'s
+#: result, or one it computed from the same ``inputs`` before. ``kind`` names the
+#: function; ``inputs`` (tuples, strings, numbers, numpy arrays, DataFrames) is
+#: everything the result depends on except its labels, which are applied
+#: afterwards; ``n_pairs`` is the number of Games-Howell pairs the test may
+#: compare (0 for the other tests). The app sets it for each script run; None
+#: (the default, and the CLI's) computes directly.
+RUNNER = contextvars.ContextVar("group_stats_runner", default=None)
+
+
+def _routed(kind, inputs, compute, *, n_pairs=0, **labels):
+    """``compute()``, through :data:`RUNNER` when set, with ``labels`` applied."""
+    runner = RUNNER.get()
+    result = compute() if runner is None else runner(kind, inputs, compute, n_pairs)
+    if result is None or not labels:
+        return result
+    return replace(result, **labels)
+
+
+def _frozen(samples):
+    """``{group: values}`` as an ordered tuple, for :data:`RUNNER`'s ``inputs``."""
+    return tuple(samples.items())
 
 
 def resolve_family(recommended, setting=RECOMMENDED):
@@ -270,13 +301,23 @@ def compare_groups(values_by_group, family, *, order=None, measure=None, panel=N
     None when fewer than two groups remain or the test cannot be computed (every
     value identical, say).
     """
-    from scipy import stats as _stats
-
     if family not in (WELCH, RANK):
         raise ValueError(f"Unknown test family {family!r}")
     samples = _clean(values_by_group, order)
     if len(samples) < 2:
         return None
+    k = len(samples)
+    return _routed(
+        "groups", (family, _frozen(samples)), lambda: _compare_samples(samples, family),
+        n_pairs=k * (k - 1) // 2 if family == WELCH and k > 2 else 0,
+        measure=measure, panel=panel,
+    )
+
+
+def _compare_samples(samples, family):
+    """:func:`compare_groups` on cleaned ``samples`` (two or more), unlabelled."""
+    from scipy import stats as _stats
+
     names = list(samples)
     omnibus, posthoc_name, two_name = _NAMES[family]
     try:
@@ -300,8 +341,6 @@ def compare_groups(values_by_group, family, *, order=None, measure=None, panel=N
                     df=df,
                     pvalue=p,
                     pairs=[(names[0], names[1], p)],
-                    measure=measure,
-                    panel=panel,
                 )
             if family == WELCH:
                 from statsmodels.stats.oneway import anova_oneway
@@ -324,8 +363,6 @@ def compare_groups(values_by_group, family, *, order=None, measure=None, panel=N
         df=df,
         pvalue=p,
         posthoc=posthoc_name,
-        measure=measure,
-        panel=panel,
     )
     if out.significant:
         matrix = _posthoc(samples, family)
@@ -468,10 +505,21 @@ def compare_to_control(
         raise ValueError(f"Unknown test family {family!r}")
     control_of = _control_map(control_of)
     samples = _clean(values_by_group, order)
+    to_test = _to_test(list(samples), control_of)
+    return _routed(
+        "control", (family, _frozen(samples), tuple(to_test)),
+        lambda: _samples_to_control(samples, family, to_test),
+        measure=measure, panel=panel, control_label=control_label,
+    )
+
+
+def _samples_to_control(samples, family, to_test):
+    """:func:`compare_to_control` on cleaned ``samples``, unlabelled; ``to_test``
+    is ``[(group, its control)]``."""
     names = list(samples)
     tested, details = [], {}
-    for g, c in _to_test(names, control_of):
-        r = compare_groups({g: samples[g], c: samples[c]}, family, order=[g, c])
+    for g, c in to_test:
+        r = _compare_samples({g: samples[g], c: samples[c]}, family)
         if r is None:
             continue
         tested.append((g, c, r.pvalue))
@@ -479,9 +527,21 @@ def compare_to_control(
     if not tested:
         return None
     return _control_result(
-        family, names, tested, details, control_of, measure=measure, panel=panel,
-        label=control_label, unit=CONTROL_UNIT,
+        family, names, tested, details, dict(to_test), measure=None, panel=None,
+        label=None, unit=CONTROL_UNIT,
     )
+
+
+def _count_table(counts, order):
+    """``{group: (n_with, n_without)}`` in ``order``, groups under :data:`MIN_N`
+    flies left out."""
+    keys = [str(g) for g in (order if order is not None else counts)]
+    by_str = {str(g): v for g, v in counts.items()}
+    return {
+        g: (int(by_str[g][0]), int(by_str[g][1]) - int(by_str[g][0]))
+        for g in keys
+        if g in by_str and int(by_str[g][1]) >= MIN_N
+    }
 
 
 def compare_proportions_to_control(
@@ -491,19 +551,21 @@ def compare_proportions_to_control(
     Fisher's exact test per group, Holm-adjusted across the groups that share a
     control. ``counts`` is ``{group: (n_with, n_total)}``; groups with fewer than
     :data:`MIN_N` flies are left out. None when nothing was tested."""
+    table = _count_table(counts, order)
+    to_test = _to_test(list(table), _control_map(control_of))
+    return _routed(
+        "proportions_control", (tuple(table.items()), tuple(to_test)),
+        lambda: _table_to_control(table, to_test),
+        measure=measure, control_label=control_label,
+    )
+
+
+def _table_to_control(table, to_test):
     from scipy import stats as _stats
 
-    control_of = _control_map(control_of)
-    keys = [str(g) for g in (order if order is not None else counts)]
-    by_str = {str(g): v for g, v in counts.items()}
-    table = {
-        g: (int(by_str[g][0]), int(by_str[g][1]) - int(by_str[g][0]))
-        for g in keys
-        if g in by_str and int(by_str[g][1]) >= MIN_N
-    }
     names = list(table)
     tested, details = [], {}
-    for g, c in _to_test(names, control_of):
+    for g, c in to_test:
         res = _stats.fisher_exact(np.array([table[g], table[c]]))
         p = float(res.pvalue)
         if not np.isfinite(p):
@@ -513,8 +575,8 @@ def compare_proportions_to_control(
     if not tested:
         return None
     return _control_result(
-        PROPORTION, names, tested, details, control_of, measure=measure, panel=None,
-        label=control_label,
+        PROPORTION, names, tested, details, dict(to_test), measure=None, panel=None,
+        label=None,
         unit="counts of flies, each group vs its control, Holm-adjusted per control",
     )
 
@@ -532,22 +594,24 @@ def compare_proportions(counts, *, order=None, measure=None, control=None, contr
     omnibus test is significant. Groups with fewer than :data:`MIN_N` flies are
     left out; None when fewer than two groups remain, or every fly is alike.
     """
-    from scipy import stats as _stats
-    from statsmodels.stats.multitest import multipletests
-
     if control is not None:
         return compare_proportions_to_control(
             counts, control, order=order, measure=measure, control_label=control_label
         )
-    keys = [str(g) for g in (order if order is not None else counts)]
-    by_str = {str(g): v for g, v in counts.items()}
-    table = {
-        g: (int(by_str[g][0]), int(by_str[g][1]) - int(by_str[g][0]))
-        for g in keys
-        if g in by_str and int(by_str[g][1]) >= MIN_N
-    }
+    table = _count_table(counts, order)
     if len(table) < 2:
         return None
+    return _routed(
+        "proportions", (tuple(table.items()),), lambda: _compare_table(table), measure=measure
+    )
+
+
+def _compare_table(table):
+    """:func:`compare_proportions` on a :func:`_count_table` of two or more
+    groups, unlabelled."""
+    from scipy import stats as _stats
+    from statsmodels.stats.multitest import multipletests
+
     names = list(table)
     mat = np.array([table[g] for g in names])
     if mat[:, 0].sum() == 0 or mat[:, 1].sum() == 0:
@@ -558,7 +622,7 @@ def compare_proportions(counts, *, order=None, measure=None, control=None, contr
         p = float(_stats.fisher_exact(mat).pvalue)
         return GroupStats(
             family=PROPORTION, groups=names, test=two_name, statistic=float("nan"), df=(),
-            pvalue=p, pairs=[(names[0], names[1], p)], measure=measure, unit=unit,
+            pvalue=p, pairs=[(names[0], names[1], p)], unit=unit,
         )
     chi = _stats.chi2_contingency(mat)
     test, stat, df, p = omnibus, float(chi.statistic), (float(chi.dof),), float(chi.pvalue)
@@ -576,7 +640,7 @@ def compare_proportions(counts, *, order=None, measure=None, control=None, contr
             test, stat, df, p = "Fisher-Freeman-Halton (Monte Carlo)", float("nan"), (), float(res.pvalue)
     out = GroupStats(
         family=PROPORTION, groups=names, test=test, statistic=stat, df=df, pvalue=p,
-        posthoc=posthoc_name, measure=measure, unit=unit,
+        posthoc=posthoc_name, unit=unit,
     )
     if out.significant:
         pairs = [(i, j) for i in range(len(names)) for j in range(i + 1, len(names))]
@@ -724,12 +788,20 @@ def vs_control(
     group. The returned results carry the adjusted p-value, and ``key`` holds
     the treated group's ``zt_col`` and ``series_cols`` values.
     """
-    if per_fly is None or per_fly.empty:
+    if per_fly is None or per_fly.empty or control_col not in per_fly:
         return []
+    roles = (group_col, control_col, zt_col, tuple(series_cols), value_col)
+    used = dict.fromkeys((group_col, control_col, zt_col, *series_cols, value_col))
+    frame = per_fly[[c for c in used if c in per_fly]]
+    return _routed(
+        "vs_control", (family, roles, frame),
+        lambda: _vs_control(frame, value_col, family, group_col, control_col, zt_col, series_cols),
+    )
+
+
+def _vs_control(per_fly, value_col, family, group_col, control_col, zt_col, series_cols):
     groups = per_fly[group_col].astype(str)
-    controls = per_fly[control_col].astype(str) if control_col in per_fly else None
-    if controls is None:
-        return []
+    controls = per_fly[control_col].astype(str)
     control_names = set(controls[per_fly[control_col].notna()])
     results = []
     for grp in sorted(set(groups) - control_names):
@@ -740,14 +812,13 @@ def vs_control(
         ctrl = str(ctrl.iloc[0])
         if ctrl == grp:
             continue
-        result = compare_groups(
-            {grp: rows[value_col], ctrl: per_fly.loc[groups == ctrl, value_col]},
-            family,
-            order=[grp, ctrl],
-            measure=grp,
+        samples = _clean(
+            {grp: rows[value_col], ctrl: per_fly.loc[groups == ctrl, value_col]}, [grp, ctrl]
         )
-        if result is None or result.k != 2:
+        result = _compare_samples(samples, family) if len(samples) == 2 else None
+        if result is None:
             continue
+        result.measure = grp
         first = rows.iloc[0]
         result.key = {c: first[c] for c in (zt_col, *series_cols) if c in rows.columns}
         result.unit = VS_CONTROL_UNIT

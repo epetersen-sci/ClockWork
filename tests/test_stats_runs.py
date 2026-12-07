@@ -1,8 +1,11 @@
-"""``ui.stats_runs``: the page's group comparisons, remembered and run in parallel.
+"""``ui.stats_runs``: every group test in the app, remembered and run in parallel.
 
-The tests are ``group_stats.compare_frame`` unchanged; these check that running
-them through the cache, in worker processes or one after another, gives the
-same results, and that a result is reused rather than recomputed.
+The app wraps each page in ``stats_runs.route()``, which routes group_stats'
+tests (``compare_groups``, ``compare_to_control``, ``compare_proportions``,
+``vs_control``, and so ``compare_frame`` and ``per_panel``) through a session
+cache, a progress bar and Games-Howell split over worker processes. These check
+that the route gives the same results as group_stats on its own, reuses a
+result rather than recomputing it, and leaves group_stats alone outside a run.
 """
 
 from contextlib import contextmanager
@@ -32,10 +35,11 @@ class _Bar:
 
 @pytest.fixture
 def fake_st(monkeypatch):
-    log = []
+    log, spins = [], []
 
     @contextmanager
-    def spinner(*args, **kwargs):
+    def spinner(text, **kwargs):
+        spins.append(text)
         yield
 
     fake = SimpleNamespace(
@@ -43,9 +47,25 @@ def fake_st(monkeypatch):
         progress=lambda value, text=None: (log.append(value), _Bar(log))[1],
         spinner=spinner,
         log=log,
+        spins=spins,
     )
     monkeypatch.setattr(stats_runs, "st", fake)
     return fake
+
+
+@pytest.fixture
+def routed(fake_st):
+    with stats_runs.route():
+        yield fake_st
+
+
+@pytest.fixture
+def computed(monkeypatch):
+    """The groups each all-pairs or two-group test actually computed."""
+    calls = []
+    real = gs._compare_samples
+    monkeypatch.setattr(gs, "_compare_samples", lambda s, f: (calls.append(tuple(s)), real(s, f))[1])
+    return calls
 
 
 def _per_fly(k=6, n=8, seed=0):
@@ -64,54 +84,135 @@ def _per_fly(k=6, n=8, seed=0):
     return pd.DataFrame(rows)
 
 
-def _direct(per_fly, family, order):
-    return [gs.compare_frame(per_fly, c, "Group", family, order=order, measure=c) for c in COLUMNS]
+def _frames(per_fly, family, order, **options):
+    return [gs.compare_frame(per_fly, c, "Group", family, order=order, measure=c, **options) for c in COLUMNS]
+
+
+@contextmanager
+def _unrouted():
+    """group_stats on its own, as the CLI runs it."""
+    token = gs.RUNNER.set(None)
+    try:
+        yield
+    finally:
+        gs.RUNNER.reset(token)
+
+
+def _direct(per_fly, family, order, **options):
+    """The same calls with no route set."""
+    with _unrouted():
+        return _frames(per_fly, family, order, **options)
+
+
+def _one(per_fly, col, family, order, **options):
+    with _unrouted():
+        return gs.compare_frame(per_fly, col, "Group", family, order=order, **options)
 
 
 def _same(a, b):
     assert (a is None) == (b is None)
     if a is None:
         return
-    assert (a.test, a.groups, a.letters) == (b.test, b.groups, b.letters)
+    assert (a.test, a.groups, a.letters, a.measure, a.panel) == (b.test, b.groups, b.letters, b.measure, b.panel)
+    assert (a.control_of, a.control_label, a.unit, a.key) == (b.control_of, b.control_label, b.unit, b.key)
     # Equal, NaN included (a test against a control has no single statistic).
     np.testing.assert_array_equal([a.statistic, a.pvalue], [b.statistic, b.pvalue])
     assert [p[:2] for p in a.pairs] == [p[:2] for p in b.pairs]
     np.testing.assert_array_equal([p[2] for p in a.pairs], [p[2] for p in b.pairs])
+    assert a.pair_details == b.pair_details
+
+
+def _cached(fake_st):
+    return fake_st.session_state.get(stats_runs._CACHE_KEY, {})
 
 
 @pytest.mark.parametrize("family", [gs.WELCH, gs.RANK])
-def test_matches_compare_frame(fake_st, family):
+def test_matches_group_stats(routed, family):
     pf = _per_fly()
     order = sorted(pf["Group"].unique())
-    got = stats_runs.compare_columns(pf, COLUMNS, "Group", family, order=order, measures=COLUMNS)
-    for a, b in zip(got, _direct(pf, family, order)):
+    for a, b in zip(_frames(pf, family, order), _direct(pf, family, order)):
         _same(a, b)
-    assert fake_st.log == []  # small: no progress bar
+    assert len(_cached(routed)) == len(COLUMNS)  # they went through the cache
+    assert routed.log == []  # small: no progress bar
 
 
-def test_results_are_reused(fake_st, monkeypatch):
+def test_without_the_route_group_stats_computes_directly(fake_st, computed):
     pf = _per_fly()
     order = sorted(pf["Group"].unique())
-    calls = []
-    real = stats_runs._run
-    monkeypatch.setattr(stats_runs, "_run", lambda *a: (calls.append(a[1]), real(*a))[1])
+    _frames(pf, gs.WELCH, order)
+    _frames(pf, gs.WELCH, order)
+    assert len(computed) == 2 * len(COLUMNS)
+    assert fake_st.session_state == {}
 
-    stats_runs.compare_columns(pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS)
-    assert calls == COLUMNS
-    stats_runs.compare_columns(pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS)
-    assert calls == COLUMNS  # nothing recomputed
+
+def test_the_route_ends_with_the_run(fake_st):
+    with stats_runs.route():
+        assert gs.RUNNER.get() is not None
+    assert gs.RUNNER.get() is None
+
+
+def test_results_are_reused(routed, computed):
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    want = _direct(pf, gs.WELCH, order)
+    computed.clear()
+    _frames(pf, gs.WELCH, order)
+    assert len(computed) == len(COLUMNS)
+    again = _frames(pf, gs.WELCH, order)
+    assert len(computed) == len(COLUMNS)  # nothing recomputed
+    for a, b in zip(again, want):
+        _same(a, b)
 
     # New values (a narrower group selection, another bin size) are tested afresh.
     changed = pf.assign(**{"All Day": pf["All Day"] + 1.0})
-    stats_runs.compare_columns(changed, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS)
-    assert calls == COLUMNS + ["All Day"]
+    gs.compare_frame(changed, "All Day", "Group", gs.WELCH, order=order)
+    assert len(computed) == len(COLUMNS) + 1
+    # So is another group order, and another family.
+    gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order[::-1])
+    gs.compare_frame(pf, "All Day", "Group", gs.RANK, order=order)
+    assert len(computed) == len(COLUMNS) + 3
+
+
+def test_results_are_kept_across_runs(fake_st, computed):
+    """Each rerun is a new route; the session's results carry over."""
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    for _ in range(2):
+        with stats_runs.route():
+            _frames(pf, gs.WELCH, order)
+    assert len(computed) == len(COLUMNS)
+
+
+def test_a_caller_changing_its_result_leaves_the_cache_alone(routed):
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    first = gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order)
+    first.pvalue = 1.0
+    first.pairs.append(("x", "y", 1.0))
+    _same(
+        gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order),
+        _one(pf, "All Day", gs.WELCH, order),
+    )
+
+
+def test_the_least_recently_used_result_goes_first(routed, monkeypatch, computed):
+    monkeypatch.setattr(stats_runs, "_MAX_ENTRIES", 2)
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    for col in COLUMNS:
+        gs.compare_frame(pf, col, "Group", gs.RANK, order=order)
+    assert len(computed) == 3 and len(_cached(routed)) == 2
+    gs.compare_frame(pf, COLUMNS[1], "Group", gs.RANK, order=order)  # kept
+    assert len(computed) == 3
+    gs.compare_frame(pf, COLUMNS[0], "Group", gs.RANK, order=order)  # dropped: again
+    assert len(computed) == 4
 
 
 @pytest.mark.skipif(
     not games_howell_split.matches_installed(),
     reason="the pairs are split only with the scikit-posthocs release the split is copied from",
 )
-def test_worker_processes_give_the_same_results_with_progress(fake_st, monkeypatch):
+def test_worker_processes_give_the_same_results_with_progress(routed, monkeypatch):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
 
     def no_fallback(*a, **k):
@@ -120,17 +221,43 @@ def test_worker_processes_give_the_same_results_with_progress(fake_st, monkeypat
     monkeypatch.setattr(stats_runs, "_sf_here", no_fallback)
     pf = _per_fly(k=7)
     order = sorted(pf["Group"].unique())
-    got = stats_runs.compare_columns(pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS)
+    got = _frames(pf, gs.WELCH, order)
     assert any(r is not None and r.pairs for r in got)  # Games-Howell actually ran
     for a, b in zip(got, _direct(pf, gs.WELCH, order)):
         _same(a, b)
-    progress = [v for v in fake_st.log if v != "empty"]
-    assert progress[0] == 0.0 and progress[-1] == 1.0 and fake_st.log[-1] == "empty"
+    progress = [v for v in routed.log if v != "empty"]
+    assert progress[0] == 0.0 and progress[-1] == 1.0 and routed.log[-1] == "empty"
     # The bar moves as chunks of pairs come back, not only between tests.
-    assert len({v for v in progress if 0 < v < 1}) > len(COLUMNS)
+    assert len({v for v in progress if 0 < v < 1}) > 1
 
 
-def test_falls_back_to_one_at_a_time_without_workers(fake_st, monkeypatch):
+def test_one_pool_per_run_closed_at_its_end(fake_st, monkeypatch):
+    monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
+    made = []
+
+    class _Pool:
+        def __init__(self, *a, **k):
+            made.append(self)
+            self.closed = False
+
+        def submit(self, fn, *args):
+            raise OSError("no work done here")  # falls back to scipy in-process
+
+        def shutdown(self, **k):
+            self.closed = True
+
+    monkeypatch.setattr(stats_runs, "ProcessPoolExecutor", _Pool)
+    pf = _per_fly(k=5)
+    order = sorted(pf["Group"].unique())
+    with stats_runs.route():
+        got = _frames(pf, gs.WELCH, order)
+        assert len(made) == 1 and not made[0].closed
+    assert made[0].closed
+    for a, b in zip(got, _direct(pf, gs.WELCH, order)):
+        _same(a, b)
+
+
+def test_falls_back_to_one_at_a_time_without_workers(routed, monkeypatch):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
 
     class _NoPool:
@@ -140,63 +267,169 @@ def test_falls_back_to_one_at_a_time_without_workers(fake_st, monkeypatch):
     monkeypatch.setattr(stats_runs, "ProcessPoolExecutor", _NoPool)
     pf = _per_fly(k=5)
     order = sorted(pf["Group"].unique())
-    got = stats_runs.compare_columns(pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS)
-    for a, b in zip(got, _direct(pf, gs.WELCH, order)):
+    for a, b in zip(_frames(pf, gs.WELCH, order), _direct(pf, gs.WELCH, order)):
         _same(a, b)
-    assert fake_st.log[-2] == 1.0 and fake_st.log[-1] == "empty"
+    assert routed.log[-2] == 1.0 and routed.log[-1] == "empty"
 
 
-def test_a_result_is_shared_across_labels(fake_st, monkeypatch):
+def test_a_result_is_shared_across_labels(routed, computed):
     """The page's "Total" and the workbook's "Activity All Day (LD)", on a renamed
     column, are one test: run once, shown under each caller's own labels."""
     pf = _per_fly()
     order = sorted(pf["Group"].unique())
-    calls = []
-    real = stats_runs._run
-    monkeypatch.setattr(stats_runs, "_run", lambda *a: (calls.append(a[1]), real(*a))[1])
-
-    [page] = stats_runs.compare_columns(pf, ["All Day"], "Group", gs.WELCH, order=order, measures=["Total"])
-    renamed = pf.rename(columns={"All Day": "Activity All Day"})
-    export = stats_runs.compare_frame(
-        renamed, "Activity All Day", "Group", gs.WELCH, order=order, measure="Activity All Day (LD)"
+    page = gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order, measure="Total")
+    renamed = pf.rename(columns={"All Day": "Activity All Day", "Group": "group"})
+    export = gs.compare_frame(
+        renamed, "Activity All Day", "group", gs.WELCH, order=order, measure="Activity All Day (LD)",
+        panel="p",
     )
-    assert calls == ["All Day"]
-    assert (page.measure, export.measure) == ("Total", "Activity All Day (LD)")
-    _same(export, gs.compare_frame(renamed, "Activity All Day", "Group", gs.WELCH, order=order))
-
-    # Another test option (a control, say) is another test.
-    stats_runs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order, measure="x", panel="p")
-    assert calls == ["All Day"]
+    assert len(computed) == 1
+    assert (page.measure, page.panel) == ("Total", None)
+    assert (export.measure, export.panel) == ("Activity All Day (LD)", "p")
 
 
 @pytest.mark.parametrize("key", ["activity", "sleep"])
-def test_a_workbook_built_with_it_is_the_same_workbook(fake_st, master_ds, key):
+def test_a_workbook_built_on_the_route_is_the_same_workbook(fake_st, key):
     from clockwork.pipeline import workbooks as wb
+    from conftest import _build
 
+    ds = _build(n_per_group=6)  # three flies per group: enough to test
     options = wb.ExportOptions(custom_window=(0.0, 6.0))
-    plain = wb.build_workbook(master_ds, key, options)
-    cached = wb.build_workbook(master_ds, key, options, compare_frame=stats_runs.compare_frame)
+    plain = wb.build_workbook(ds, key, options)
+    with stats_runs.route():
+        cached = wb.build_workbook(ds, key, options)
     assert [n for n, _ in plain] == [n for n, _ in cached]
     for (name, a), (_, b) in zip(plain, cached):
         if name == wb.PARAMETERS_SHEET:  # records the time it was built
             a, b = (s[~s.astype(str).apply(lambda c: c.str.match(r"\d{4}-\d\d-\d\dT")).any(axis=1)] for s in (a, b))
         pd.testing.assert_frame_equal(a, b, obj=name)
-    assert fake_st.session_state[stats_runs._CACHE_KEY]  # the tests went through the cache
+    assert _cached(fake_st)  # the tests went through the cache
 
 
-def test_control_comparisons_pass_through_and_skip_the_progress_bar(fake_st, monkeypatch):
+def test_control_comparisons_are_cached_without_a_progress_bar(routed, monkeypatch, computed):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
     pf = _per_fly(k=5)
     order = sorted(pf["Group"].unique())
     control = dict.fromkeys(order[1:], order[0])
-    got = stats_runs.compare_columns(
-        pf, COLUMNS, "Group", gs.WELCH, order=order, measures=COLUMNS,
-        control=control, control_label="G00",
-    )
-    for col, a in zip(COLUMNS, got):
-        _same(a, gs.compare_frame(pf, col, "Group", gs.WELCH, order=order, measure=col,
-                                  control=control, control_label="G00"))
-    assert fake_st.log == []
+    got = _frames(pf, gs.WELCH, order, control=control, control_label="G00")
+    for a, b in zip(got, _direct(pf, gs.WELCH, order, control=control, control_label="G00")):
+        _same(a, b)
+    assert routed.log == [] and routed.spins == []
+    n = len(computed)
+    _frames(pf, gs.WELCH, order, control=control, control_label="renamed")
+    assert len(computed) == n  # one entry per figure, reused
     # The same values without a control are a different test, not a cache hit.
-    plain = stats_runs.compare_columns(pf, ["All Day"], "Group", gs.WELCH, order=order)
-    _same(plain[0], gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order))
+    plain = gs.compare_frame(pf, "All Day", "Group", gs.WELCH, order=order)
+    assert len(computed) > n
+    _same(plain, _one(pf, "All Day", gs.WELCH, order))
+
+
+class _Panel:
+    def __init__(self, title, labels):
+        self.title, self._labels = title, labels
+        self.levels = sorted(set(labels.values()))
+
+    def labels(self):
+        return self._labels
+
+
+@pytest.mark.parametrize("control", [None, "L0"])
+def test_facet_panels_go_through_the_cache(routed, computed, control):
+    pf = _per_fly(k=6)
+    # Two panels of three levels each, from the six groups.
+    panels = [
+        _Panel(f"P{p}", {i: f"L{int(g[1:]) % 3}" for i, g in zip(pf["ID"], pf["Group"]) if int(g[1:]) // 3 == p})
+        for p in range(2)
+    ]
+    got = gs.per_panel(pf, "All Day", panels, gs.WELCH, measure="m", control=control)
+    n = len(computed)
+    assert n > 0 and len(_cached(routed)) == 2
+    with _unrouted():
+        want = gs.per_panel(pf, "All Day", panels, gs.WELCH, measure="m", control=control)
+    for a, b in zip(got, want):
+        _same(a, b)
+    computed.clear()
+    gs.per_panel(pf, "All Day", panels, gs.WELCH, measure="m", control=control)
+    assert computed == []
+
+
+@pytest.mark.parametrize("control", [None, {"g1": "g0", "g2": "g0", "g3": "g0", "g4": "g0"}])
+def test_proportions_match_and_are_cached(routed, monkeypatch, control):
+    counts = {f"g{i}": (2 + 3 * i, 20) for i in range(5)}
+    calls = []
+    for name in ("_compare_table", "_table_to_control"):
+        real = getattr(gs, name)
+        monkeypatch.setattr(gs, name, lambda *a, _r=real: (calls.append(1), _r(*a))[1])
+    got = gs.compare_proportions(counts, measure="Rhythmic flies (AC)", control=control, control_label="g0")
+    with _unrouted():
+        want = gs.compare_proportions(counts, measure="Rhythmic flies (AC)", control=control, control_label="g0")
+    _same(got, want)
+    assert len(calls) == 2  # once routed, once direct
+    _same(gs.compare_proportions(counts, measure="Rhythmic flies (AC)", control=control, control_label="g0"), want)
+    assert len(calls) == 2  # reused
+    # The all-groups test can take seconds (its Monte Carlo omnibus): a spinner.
+    assert len(routed.spins) == (1 if control is None else 0)
+    assert routed.log == []
+
+
+def _pulses(seed=3):
+    rng = np.random.default_rng(seed)
+    rows = [
+        {"group": f"pulse{zt}-{s}", "control_group": f"dark-{s}", "zt": zt, "series": s,
+         "response_hours": rng.normal(zt / 10, 1)}
+        for s in ("a", "b") for zt in (2, 14, 20) for _ in range(6)
+    ]
+    rows += [
+        {"group": f"dark-{s}", "control_group": None, "zt": np.nan, "series": s,
+         "response_hours": rng.normal(0, 1)}
+        for s in ("a", "b") for _ in range(6)
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_vs_control_matches_and_is_cached(routed, computed):
+    per_fly = _pulses()
+    args = (per_fly, "response_hours", gs.WELCH)
+    got = gs.vs_control(*args, series_cols=("series",))
+    with _unrouted():
+        want = gs.vs_control(*args, series_cols=("series",))
+    assert len(got) == len(want) == 6
+    for a, b in zip(got, want):
+        _same(a, b)
+    n = len(computed)
+    gs.vs_control(*args, series_cols=("series",))
+    assert len(computed) == n
+    # Holm across the pulse times of each series, so the series matter.
+    gs.vs_control(*args)
+    assert len(computed) > n
+    assert routed.log == [] and routed.spins == []
+
+
+def _with_periods(ds):
+    """``ds`` with a stored AC period per fly, differing by temperature."""
+    temps = np.asarray([str(t) for t in ds["temperature"].values])
+    period = np.where(temps == "29C", 26.0, 24.0) + np.linspace(0, 0.5, ds.sizes["id"])
+    ds = ds.assign(ac_period=("id", period), ac_power=("id", np.full(ds.sizes["id"], 0.5)))
+    return ds.assign_coords(ac_rhythmic=("id", np.ones(ds.sizes["id"], dtype=bool)))
+
+
+@pytest.mark.parametrize("facet", [None, "temperature"])
+def test_the_period_length_tab_goes_through_the_cache(app, computed, facet):
+    """Not only the Activity page: the Period length violins (and their facet
+    panels) are tested once and reused on the next rerun."""
+    from conftest import _build
+
+    ds = _with_periods(_build(n_per_group=6))  # four groups of three flies
+    state = {"period_rhythm_tab": "Period length"}
+    if facet:
+        state["facet_compare"] = facet
+    at = app(ds=ds, page="period_rhythmicity", **state)
+    assert not at.exception, at.exception
+    kinds = [kind for kind, _ in at.session_state[stats_runs._CACHE_KEY]]
+    assert "groups" in kinds
+    n = len(computed)
+    assert n > 0
+    at.session_state["period_rhythm_tab"] = "Period length"
+    at.run()
+    assert not at.exception, at.exception
+    assert len(computed) == n  # the rerun reused every result
