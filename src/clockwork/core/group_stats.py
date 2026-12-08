@@ -71,10 +71,13 @@ FFH_SEED = 0
 LETTERS_TEST = "Compact letter display"
 
 #: What runs the tests of :func:`compare_groups`, :func:`compare_to_control`,
-#: :func:`compare_proportions` and :func:`vs_control` (and so of
-#: :func:`compare_frame` and :func:`per_panel`), when set: called as
+#: :func:`compare_proportions`, :func:`vs_control`, :func:`compare_to_zero`,
+#: :func:`compare_paired` and :func:`rayleigh` (and so of :func:`compare_frame`
+#: and :func:`per_panel`), when set: called as
 #: ``runner(kind, inputs, compute, n_pairs)`` and returning ``compute()``'s
-#: result, or one it computed from the same ``inputs`` before. ``kind`` names the
+#: result, or one it computed from the same ``inputs`` before, or "not tested"
+#: (None; ``[]`` for :func:`vs_control`) when the app has not been asked to
+#: calculate statistics for these inputs. ``kind`` names the
 #: function; ``inputs`` (tuples, strings, numbers, numpy arrays, DataFrames) is
 #: everything the result depends on except its labels, which are applied
 #: afterwards; ``n_pairs`` is the number of Games-Howell pairs the test may
@@ -663,12 +666,19 @@ def compare_to_zero(values, family, *, group="", measure=None):
     """One group's per-fly values against zero: a one-sample t-test
     (``"welch"``) or the Wilcoxon signed-rank test (``"rank"``). None with fewer
     than :data:`MIN_N` flies, or when the test cannot be computed."""
-    from scipy import stats as _stats
-
     vals = pd.to_numeric(pd.Series(np.asarray(values).ravel()), errors="coerce")
     vals = vals[np.isfinite(vals)].to_numpy(dtype=float)
     if len(vals) < MIN_N:
         return None
+    return _routed(
+        "zero", (family, vals), lambda: _vs_zero(vals, family), groups=[str(group)],
+        measure=measure,
+    )
+
+
+def _vs_zero(vals, family):
+    from scipy import stats as _stats
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -684,9 +694,8 @@ def compare_to_zero(values, family, *, group="", measure=None):
     if not np.isfinite(p):
         return None
     return GroupStats(
-        family=family, groups=[str(group)], test=ZERO_NAMES[family],
-        statistic=float(res.statistic), df=df, pvalue=p, measure=measure,
-        name=ZERO_NAMES[family],
+        family=family, groups=[""], test=ZERO_NAMES[family],
+        statistic=float(res.statistic), df=df, pvalue=p, name=ZERO_NAMES[family],
     )
 
 
@@ -696,30 +705,39 @@ def compare_paired(before, after, family, *, labels=("before", "after"), measure
     indexed by fly id; flies missing either value are left out. None with fewer
     than :data:`MIN_N` pairs, or when the test cannot be computed.
     """
-    from scipy import stats as _stats
-
     pairs = pd.concat({"a": before, "b": after}, axis=1).apply(pd.to_numeric, errors="coerce")
     pairs = pairs[np.isfinite(pairs["a"]) & np.isfinite(pairs["b"])]
     if len(pairs) < MIN_N:
         return None
+    a, b = (str(x) for x in labels)
+    vals = pairs[["a", "b"]].to_numpy(dtype=float)
+    result = _routed("paired", (family, vals), lambda: _paired(vals, family))
+    if result is None:
+        return None
+    return replace(result, groups=[a, b], pairs=[(a, b, result.pvalue)], measure=measure)
+
+
+def _paired(vals, family):
+    """:func:`compare_paired` on ``vals`` (columns before, after), unlabelled."""
+    from scipy import stats as _stats
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             if family == WELCH:
-                res = _stats.ttest_rel(pairs["b"], pairs["a"])
+                res = _stats.ttest_rel(vals[:, 1], vals[:, 0])
                 df = (float(res.df),)
             else:
-                res = _stats.wilcoxon(pairs["b"], pairs["a"])
+                res = _stats.wilcoxon(vals[:, 1], vals[:, 0])
                 df = ()
     except ValueError:
         return None
     p = float(res.pvalue)
     if not np.isfinite(p):
         return None
-    a, b = (str(x) for x in labels)
     return GroupStats(
-        family=family, groups=[a, b], test=PAIRED_NAMES[family], statistic=float(res.statistic),
-        df=df, pvalue=p, pairs=[(a, b, p)], measure=measure, name=PAIRED_NAMES[family],
+        family=family, groups=["before", "after"], test=PAIRED_NAMES[family],
+        statistic=float(res.statistic), df=df, pvalue=p, name=PAIRED_NAMES[family],
         unit="the same flies measured twice",
     )
 
@@ -747,20 +765,27 @@ def rayleigh(phases_h, *, period_h=24.0, group="", measure=None):
     """Are one group's per-fly phases concentrated (rather than uniform around
     the cycle)? The Rayleigh test (astropy). ``statistic`` is the mean resultant
     length. None with fewer than :data:`MIN_N` flies."""
-    from astropy.stats import rayleightest
-
     vals = pd.to_numeric(pd.Series(np.asarray(phases_h).ravel()), errors="coerce")
     vals = vals[np.isfinite(vals)].to_numpy(dtype=float)
     if len(vals) < MIN_N:
         return None
+    return _routed(
+        "rayleigh", (vals, float(period_h)), lambda: _rayleigh(vals, period_h),
+        groups=[str(group)], measure=measure,
+    )
+
+
+def _rayleigh(vals, period_h):
+    from astropy.stats import rayleightest
+
     theta = 2 * np.pi * vals / period_h
     p = float(rayleightest(theta))
     if not np.isfinite(p):
         return None
     return GroupStats(
-        family=RANK, groups=[str(group)], test=RAYLEIGH,
+        family=RANK, groups=[""], test=RAYLEIGH,
         statistic=float(np.abs(np.mean(np.exp(1j * theta)))), df=(), pvalue=p,
-        measure=measure, name=RAYLEIGH, unit="each fly's mean phase",
+        name=RAYLEIGH, unit="each fly's mean phase",
     )
 
 

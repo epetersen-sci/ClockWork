@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import pandas as pd
 import streamlit as st
 
-from clockwork.app.ui import charts
+from clockwork.app.ui import charts, stats_runs
 from clockwork.core import dam_utilities
 from clockwork.core import group_stats as gs
 
@@ -103,15 +103,25 @@ def statistics_sidebar(ds, facet_spec=None, *, compare=True):
 def _statistics_sidebar(ds, facet_spec, *, compare):
     box = st.sidebar
     box.subheader("Statistics")
+    box.button(
+        "Calculate statistics",
+        key=stats_runs.CALCULATE_KEY,
+        icon=":material/calculate:",
+        width="stretch",
+        help="Runs the tests for what this page shows now. They do not run on "
+        "their own: change the groups or the figures and the statistics clear "
+        "until you press this again. Results are remembered, so settings you "
+        "already calculated get theirs back without pressing it.",
+    )
     show = box.toggle(
         "Show statistics on graphs",
         value=False,
         key=charts.SHOW_STATS_KEY,
         persist_state="session",
         help="Stars, brackets, letters and the name of the test, drawn on the "
-        "figures. Off (the default) hides them; the tests still run, and their "
-        "results are still written under each figure and in its saved workbook. "
-        "Saved images match what is shown.",
+        "figures. Off (the default) hides them; calculated results are still "
+        "written under each figure and in its saved workbook. Saved images match "
+        "what is shown.",
     )
     if not compare or not show:
         return _current(ds, facet_spec, show=bool(show), compare=compare)

@@ -15,7 +15,7 @@ from clockwork.core import games_howell_split as ghs
 from clockwork.core import group_stats as gs
 
 #: The copy is exact only against the release it was copied from; with another
-#: installed (CI's minimum-dependency job has 0.17.1) group_stats does not use it.
+#: installed (a later release, beyond pyproject's 0.18 floor) group_stats does not use it.
 same_release = pytest.mark.skipif(
     not ghs.matches_installed(),
     reason=f"scikit-posthocs is not the {ghs.COPIED_FROM} series the split is copied from",
@@ -117,7 +117,12 @@ def test_the_app_route_gives_bit_identical_results(monkeypatch):
     bar = SimpleNamespace(progress=lambda v, text=None: bars.append(v), empty=lambda: None)
     monkeypatch.setattr(
         stats_runs, "st",
-        SimpleNamespace(session_state={}, progress=lambda v, text=None: bar, spinner=spinner),
+        SimpleNamespace(
+            # As on the rerun the "Calculate statistics" button starts.
+            session_state={stats_runs.CALCULATE_KEY: True},
+            progress=lambda v, text=None: bar,
+            spinner=spinner,
+        ),
     )
     monkeypatch.setattr(stats_runs, "_sf_here", lambda *a: pytest.fail("the workers were not used"))
     long = _long(6, 30, n_lo=4)
