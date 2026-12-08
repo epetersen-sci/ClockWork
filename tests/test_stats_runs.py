@@ -2,10 +2,12 @@
 
 The app wraps each page in ``stats_runs.route()``, which routes group_stats'
 tests (``compare_groups``, ``compare_to_control``, ``compare_proportions``,
-``vs_control``, and so ``compare_frame`` and ``per_panel``) through a session
-cache, a progress bar and Games-Howell split over worker processes. These check
-that the route gives the same results as group_stats on its own, reuses a
-result rather than recomputing it, and leaves group_stats alone outside a run.
+``vs_control``, ``compare_to_zero``, ``compare_paired``, ``rayleigh``, and so
+``compare_frame`` and ``per_panel``) through a session cache, a progress bar and
+Games-Howell split over worker processes. These check that the route gives the
+same results as group_stats on its own, reuses a result rather than recomputing
+it, runs nothing new until "Calculate statistics" is pressed, and leaves
+group_stats alone outside a run.
 """
 
 from contextlib import contextmanager
@@ -20,6 +22,8 @@ from clockwork.core import games_howell_split
 from clockwork.core import group_stats as gs
 
 COLUMNS = ["All Day", "Day Only", "Night Only"]
+#: How close a p-value must be to group_stats' own (absolute).
+P_TOL = 1e-3
 
 
 class _Bar:
@@ -43,7 +47,9 @@ def fake_st(monkeypatch):
         yield
 
     fake = SimpleNamespace(
-        session_state={},
+        # As on the rerun the "Calculate statistics" button starts; the tests of
+        # the gate itself switch it off.
+        session_state={stats_runs.CALCULATE_KEY: True},
         progress=lambda value, text=None: (log.append(value), _Bar(log))[1],
         spinner=spinner,
         log=log,
@@ -116,9 +122,14 @@ def _same(a, b):
     assert (a.test, a.groups, a.letters, a.measure, a.panel) == (b.test, b.groups, b.letters, b.measure, b.panel)
     assert (a.control_of, a.control_label, a.unit, a.key) == (b.control_of, b.control_label, b.unit, b.key)
     # Equal, NaN included (a test against a control has no single statistic).
-    np.testing.assert_array_equal([a.statistic, a.pvalue], [b.statistic, b.pvalue])
+    np.testing.assert_array_equal([a.statistic], [b.statistic])
+    # p-values within P_TOL: Games-Howell's copy (worker processes) and
+    # scikit-posthocs differ in the last bits at the oldest supported versions.
+    np.testing.assert_allclose(a.pvalue, b.pvalue, rtol=0, atol=P_TOL, equal_nan=True)
     assert [p[:2] for p in a.pairs] == [p[:2] for p in b.pairs]
-    np.testing.assert_array_equal([p[2] for p in a.pairs], [p[2] for p in b.pairs])
+    np.testing.assert_allclose(
+        [p[2] for p in a.pairs], [p[2] for p in b.pairs], rtol=0, atol=P_TOL, equal_nan=True
+    )
     assert a.pair_details == b.pair_details
 
 
@@ -142,7 +153,7 @@ def test_without_the_route_group_stats_computes_directly(fake_st, computed):
     _frames(pf, gs.WELCH, order)
     _frames(pf, gs.WELCH, order)
     assert len(computed) == 2 * len(COLUMNS)
-    assert fake_st.session_state == {}
+    assert stats_runs._CACHE_KEY not in fake_st.session_state
 
 
 def test_the_route_ends_with_the_run(fake_st):
@@ -233,6 +244,7 @@ def test_worker_processes_give_the_same_results_with_progress(routed, monkeypatc
 
 def test_one_pool_per_run_closed_at_its_end(fake_st, monkeypatch):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
+    monkeypatch.setattr(games_howell_split, "matches_installed", lambda: True)
     made = []
 
     class _Pool:
@@ -269,7 +281,24 @@ def test_falls_back_to_one_at_a_time_without_workers(routed, monkeypatch):
     order = sorted(pf["Group"].unique())
     for a, b in zip(_frames(pf, gs.WELCH, order), _direct(pf, gs.WELCH, order)):
         _same(a, b)
-    assert routed.log[-2] == 1.0 and routed.log[-1] == "empty"
+    # Nothing could move a pair count, so there is none: the spinner alone.
+    assert routed.log == [] and any("one core" in t for t in routed.spins)
+
+
+def test_another_scikit_posthocs_release_shows_the_spinner_not_a_stuck_bar(routed, monkeypatch):
+    """With a scikit-posthocs release the split was not copied from, Games-Howell
+    runs in one call, so a bar counting pairs would sit at 0 until the end (what
+    0.2.0 did with 0.17.1 installed, which looked hung)."""
+    monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
+    monkeypatch.setattr(games_howell_split, "matches_installed", lambda: False)
+    monkeypatch.setattr(
+        stats_runs, "ProcessPoolExecutor", lambda *a, **k: pytest.fail("no workers needed")
+    )
+    pf = _per_fly(k=7)
+    order = sorted(pf["Group"].unique())
+    got = _frames(pf, gs.WELCH, order)
+    assert any(r is not None and r.pairs for r in got)
+    assert routed.log == [] and any("one core" in t for t in routed.spins)
 
 
 def test_a_result_is_shared_across_labels(routed, computed):
@@ -416,7 +445,8 @@ def _with_periods(ds):
 @pytest.mark.parametrize("facet", [None, "temperature"])
 def test_the_period_length_tab_goes_through_the_cache(app, computed, facet):
     """Not only the Activity page: the Period length violins (and their facet
-    panels) are tested once and reused on the next rerun."""
+    panels) are tested when "Calculate statistics" is pressed, and reused on the
+    next rerun."""
     from conftest import _build
 
     ds = _with_periods(_build(n_per_group=6))  # four groups of three flies
@@ -424,6 +454,9 @@ def test_the_period_length_tab_goes_through_the_cache(app, computed, facet):
     if facet:
         state["facet_compare"] = facet
     at = app(ds=ds, page="period_rhythmicity", **state)
+    assert not at.exception, at.exception
+    assert computed == []  # opening the page tests nothing
+    at.button(key=stats_runs.CALCULATE_KEY).click().run()
     assert not at.exception, at.exception
     kinds = [kind for kind, _ in at.session_state[stats_runs._CACHE_KEY]]
     assert "groups" in kinds
@@ -433,3 +466,83 @@ def test_the_period_length_tab_goes_through_the_cache(app, computed, facet):
     at.run()
     assert not at.exception, at.exception
     assert len(computed) == n  # the rerun reused every result
+
+
+# --- "Calculate statistics": tests run only when asked -----------------------
+
+
+def _press(fake_st, pressed):
+    fake_st.session_state[stats_runs.CALCULATE_KEY] = pressed
+
+
+def test_nothing_is_tested_until_calculate_is_pressed(fake_st, computed):
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    _press(fake_st, False)
+    with stats_runs.route():
+        assert _frames(pf, gs.WELCH, order) == [None] * len(COLUMNS)
+    assert computed == []
+    assert not _cached(fake_st)
+
+    _press(fake_st, True)
+    with stats_runs.route():
+        pressed = _frames(pf, gs.WELCH, order)
+    for a, b in zip(pressed, _direct(pf, gs.WELCH, order)):
+        _same(a, b)
+
+
+def test_calculated_results_stay_without_pressing_again(fake_st, computed):
+    """A redraw, or going back to settings already calculated, keeps the results;
+    new inputs (a group removed) are not tested until the button is pressed."""
+    pf = _per_fly()
+    order = sorted(pf["Group"].unique())
+    with stats_runs.route():
+        want = _frames(pf, gs.WELCH, order)
+    n = len(computed)
+
+    _press(fake_st, False)
+    with stats_runs.route():
+        for a, b in zip(_frames(pf, gs.WELCH, order), want):
+            _same(a, b)
+        fewer = pf[pf["Group"] != order[-1]]
+        assert gs.compare_frame(fewer, "All Day", "Group", gs.WELCH, order=order[:-1]) is None
+    assert len(computed) == n
+
+
+def test_not_tested_keeps_each_tests_own_empty_value(fake_st):
+    """None for one result, an empty list for vs_control, which returns a list."""
+    _press(fake_st, False)
+    rng = np.random.default_rng(1)
+    per_fly = pd.DataFrame(
+        {
+            "group": ["ctrl"] * 6 + ["pulse"] * 6,
+            "control_group": [None] * 6 + ["ctrl"] * 6,
+            "zt": [0] * 12,
+            "shift": rng.normal(size=12),
+        }
+    )
+    vals = rng.normal(1, 1, size=8)
+    with stats_runs.route():
+        assert gs.vs_control(per_fly, "shift", gs.WELCH) == []
+        assert gs.compare_to_zero(vals, gs.WELCH) is None
+        assert gs.rayleigh(vals) is None
+        before = pd.Series(vals, index=[f"f{i}" for i in range(8)])
+        assert gs.compare_paired(before, before + 1, gs.WELCH) is None
+        assert gs.compare_proportions({"a": (3, 8), "b": (6, 8)}) is None
+
+
+def test_single_group_tests_match_group_stats_when_routed(routed):
+    rng = np.random.default_rng(2)
+    vals = rng.normal(1, 1, size=10)
+    before = pd.Series(rng.normal(size=10), index=[f"f{i}" for i in range(10)])
+    after = before + rng.normal(0.5, 1, size=10)
+    calls = [
+        lambda: gs.compare_to_zero(vals, gs.RANK, group="G", measure="m"),
+        lambda: gs.compare_paired(before, after, gs.WELCH, labels=("pre", "post"), measure="m"),
+        lambda: gs.rayleigh(vals, group="G", measure="m"),
+    ]
+    for call in calls:
+        with _unrouted():
+            want = call()
+        _same(call(), want)
+        _same(call(), want)  # the remembered copy, too

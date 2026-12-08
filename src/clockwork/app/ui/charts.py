@@ -190,7 +190,8 @@ SHOW_STATS_KEY = "show_figure_stats"
 
 def show_stats():
     """Whether figures keep their statistics marks (off unless switched on; the
-    tests run either way)."""
+    tests run when the sidebar's "Calculate statistics" button is pressed, either
+    way)."""
     return bool(st.session_state.get(SHOW_STATS_KEY, False))
 
 

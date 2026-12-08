@@ -27,9 +27,15 @@ So:
 * **On every core.** A slow test's pairs are split into chunks and their
   p-values computed in worker processes, one per core but one
   (:mod:`clockwork.core.games_howell_split`: scikit-posthocs' own lines, the
-  same scipy call per pair, bit-for-bit the same result). Threads would not help:
+  same scipy call per pair, the same p-values). Threads would not help:
   scipy holds the interpreter lock while it integrates. The workers start with
   the run's first slow test and stop when the run ends.
+* **On request.** A test runs only on the rerun the sidebar's *Calculate
+  statistics* button starts (:data:`CALCULATE_KEY`). Any other rerun gets the
+  result remembered for the same inputs, or "not tested" (None, or ``[]`` for
+  ``vs_control``): removing a group or redrawing a figure no longer starts the
+  tests again, and the figure is drawn without statistics until the button is
+  pressed. The save-workbook buttons write the results already calculated.
 * **Visible.** When the work is slow, a progress bar counts the pairs compared
   and a spinner shows the time elapsed. A share-of-flies test (its Monte Carlo
   omnibus takes seconds with many groups) shows the spinner alone. Tests
@@ -62,6 +68,17 @@ _MAX_ENTRIES = 64
 SLOW_PAIRS = 300
 #: group_stats' ``kind`` for an all-groups share-of-flies test.
 _PROPORTIONS = "proportions"
+#: Session key of the sidebar's "Calculate statistics" button (``ui/stats.py``):
+#: True for the one rerun its click starts.
+CALCULATE_KEY = "calculate_statistics"
+#: What a test returns when it has not been calculated: None, but a list for
+#: the kinds that return one.
+_NOT_TESTED = {"vs_control": []}
+
+
+def calculate_requested():
+    """True on the rerun started by the "Calculate statistics" button."""
+    return bool(st.session_state.get(CALCULATE_KEY, False))
 
 
 @contextmanager
@@ -114,6 +131,8 @@ class _Run:
         key = (kind, _digest(inputs))
         if key in cache:
             cache[key] = cache.pop(key)  # the most recently used, last
+        elif not calculate_requested():
+            return copy.deepcopy(_NOT_TESTED.get(kind))
         else:
             if n_pairs >= SLOW_PAIRS:
                 result = self._with_progress(compute, n_pairs)
@@ -144,7 +163,17 @@ class _Run:
 
     def _with_progress(self, compute, n_pairs):
         """One slow test, its pairs spread over worker processes; the bar counts
-        pairs."""
+        pairs. Where the pairs cannot be split (another scikit-posthocs release,
+        or no worker processes) nothing would move the bar, so the test runs here
+        under the spinner alone, its elapsed time showing it is still working."""
+        if not games_howell_split.matches_installed() or self._pool_or_none() is None:
+            with st.spinner(
+                "Running Welch ANOVA + Games-Howell on one core. With this many "
+                "groups it takes a while; the results are kept, so this runs once "
+                "for these settings.",
+                show_time=True,
+            ):
+                return compute()
         k = int(round((1 + (1 + 8 * n_pairs) ** 0.5) / 2))
         state = {"pairs": 0}
 
@@ -161,8 +190,7 @@ class _Run:
             "the results are kept, so this runs once for these settings.",
             show_time=True,
         ):
-            pool = self._pool_or_none()
-            split = _split_sf(pool, self._workers, state, show) if pool is not None else None
+            split = _split_sf(self._pool, self._workers, state, show)
             token = games_howell_split.SPLIT_SF.set(split)
             try:
                 result = compute()
