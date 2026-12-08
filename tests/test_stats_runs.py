@@ -237,6 +237,7 @@ def test_worker_processes_give_the_same_results_with_progress(routed, monkeypatc
 
 def test_one_pool_per_run_closed_at_its_end(fake_st, monkeypatch):
     monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
+    monkeypatch.setattr(games_howell_split, "matches_installed", lambda: True)
     made = []
 
     class _Pool:
@@ -273,7 +274,24 @@ def test_falls_back_to_one_at_a_time_without_workers(routed, monkeypatch):
     order = sorted(pf["Group"].unique())
     for a, b in zip(_frames(pf, gs.WELCH, order), _direct(pf, gs.WELCH, order)):
         _same(a, b)
-    assert routed.log[-2] == 1.0 and routed.log[-1] == "empty"
+    # Nothing could move a pair count, so there is none: the spinner alone.
+    assert routed.log == [] and any("one core" in t for t in routed.spins)
+
+
+def test_another_scikit_posthocs_release_shows_the_spinner_not_a_stuck_bar(routed, monkeypatch):
+    """With a scikit-posthocs release the split was not copied from, Games-Howell
+    runs in one call, so a bar counting pairs would sit at 0 until the end (what
+    0.2.0 did with 0.17.1 installed, which looked hung)."""
+    monkeypatch.setattr(stats_runs, "SLOW_PAIRS", 1)
+    monkeypatch.setattr(games_howell_split, "matches_installed", lambda: False)
+    monkeypatch.setattr(
+        stats_runs, "ProcessPoolExecutor", lambda *a, **k: pytest.fail("no workers needed")
+    )
+    pf = _per_fly(k=7)
+    order = sorted(pf["Group"].unique())
+    got = _frames(pf, gs.WELCH, order)
+    assert any(r is not None and r.pairs for r in got)
+    assert routed.log == [] and any("one core" in t for t in routed.spins)
 
 
 def test_a_result_is_shared_across_labels(routed, computed):

@@ -46,3 +46,19 @@ def test_every_dependency_is_pinned_at_its_floor():
         assert pins[name].release[: len(floor.release)] == floor.release, (
             f"{name}: constraints pin {pins[name]}, pyproject's floor is {floor}"
         )
+
+
+def test_the_scikit_posthocs_floor_keeps_games_howell_on_every_core():
+    """The app splits Games-Howell over worker processes only on the
+    scikit-posthocs release it copies (core/games_howell_split.py). A floor below
+    that lets an install keep an older release, where a large comparison runs on
+    one core: 0.2.0 shipped with a 0.17.1 floor, and an env that already had
+    0.17.1 kept it and its statistics looked hung."""
+    from clockwork.core import games_howell_split
+
+    floor = _declared_floors()["scikit-posthocs"]
+    copied = Version(games_howell_split.COPIED_FROM)
+    assert floor.release[:2] == copied.release[:2], (
+        f"scikit-posthocs floor {floor} is not the {games_howell_split.COPIED_FROM} "
+        "series games_howell_split copies: raise both together"
+    )

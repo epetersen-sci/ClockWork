@@ -163,7 +163,17 @@ class _Run:
 
     def _with_progress(self, compute, n_pairs):
         """One slow test, its pairs spread over worker processes; the bar counts
-        pairs."""
+        pairs. Where the pairs cannot be split (another scikit-posthocs release,
+        or no worker processes) nothing would move the bar, so the test runs here
+        under the spinner alone, its elapsed time showing it is still working."""
+        if not games_howell_split.matches_installed() or self._pool_or_none() is None:
+            with st.spinner(
+                "Running Welch ANOVA + Games-Howell on one core. With this many "
+                "groups it takes a while; the results are kept, so this runs once "
+                "for these settings.",
+                show_time=True,
+            ):
+                return compute()
         k = int(round((1 + (1 + 8 * n_pairs) ** 0.5) / 2))
         state = {"pairs": 0}
 
@@ -180,8 +190,7 @@ class _Run:
             "the results are kept, so this runs once for these settings.",
             show_time=True,
         ):
-            pool = self._pool_or_none()
-            split = _split_sf(pool, self._workers, state, show) if pool is not None else None
+            split = _split_sf(self._pool, self._workers, state, show)
             token = games_howell_split.SPLIT_SF.set(split)
             try:
                 result = compute()
