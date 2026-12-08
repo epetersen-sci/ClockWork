@@ -27,7 +27,7 @@ So:
 * **On every core.** A slow test's pairs are split into chunks and their
   p-values computed in worker processes, one per core but one
   (:mod:`clockwork.core.games_howell_split`: scikit-posthocs' own lines, the
-  same scipy call per pair, bit-for-bit the same result). Threads would not help:
+  same scipy call per pair, the same p-values). Threads would not help:
   scipy holds the interpreter lock while it integrates. The workers start with
   the run's first slow test and stop when the run ends.
 * **On request.** A test runs only on the rerun the sidebar's *Calculate

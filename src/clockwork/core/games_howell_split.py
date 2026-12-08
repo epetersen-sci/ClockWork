@@ -11,8 +11,9 @@ This module is :func:`pvalue_matrix`: the lines of ``posthoc_games_howell``
 (scikit-posthocs 0.18.0) copied as they are, with that one scipy call made
 through ``sf``, which the app splits into chunks of pairs for worker processes
 (:mod:`clockwork.app.ui.stats_runs`). The p-values are still scipy's, one pair at
-a time, so they are bit-for-bit those scikit-posthocs returns
-(``tests/test_games_howell_split.py`` holds it to that).
+a time, so they are those scikit-posthocs returns: bit-for-bit at current
+pandas/numpy/scipy, and within about 1e-10 at the oldest supported versions
+(``tests/test_games_howell_split.py`` holds them to within 0.001).
 
 :mod:`group_stats` uses it only while :data:`SPLIT_SF` is set AND the installed
 scikit-posthocs is the release these lines were copied from
