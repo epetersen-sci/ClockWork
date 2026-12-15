@@ -900,9 +900,11 @@ def _resolve_origin_days(ds, labels, groups, day_origin):
 #: taking one is what keeps a single badly-detected peak from setting the answer.
 RESPONSE_DAYS_AFTER_PULSE = (2, 3, 4)
 
-#: Day offsets averaged as each fly's PRE-pulse baseline, subtracted from its
-#: response. ``-1``, the day BEFORE the pulse day, is the last clean reading of
-#: where this fly sat relative to its control before anything happened.
+#: Day offsets averaged as each fly's PRE-pulse baseline when the ``daily`` method
+#: is asked for one (``baseline_days=BASELINE_DAYS_AFTER_PULSE``). It is NOT the
+#: default: see :func:`compute_phase_response`, "No pre-pulse correction by
+#: default". ``-1``, the day BEFORE the pulse day, is the last LD reading of where
+#: this fly sat relative to its control before anything happened.
 #:
 #: Not ``0``: the marker tracker leaves the pulse day out of both its pre- and
 #: post-pulse runs, because that day straddles the pulse. Asking for offset 0 finds
@@ -910,7 +912,6 @@ RESPONSE_DAYS_AFTER_PULSE = (2, 3, 4)
 #: happened on the first run of this, where the corrected and uncorrected numbers
 #: came out byte-identical.
 #:
-#: Set to ``()`` to leave the offset in deliberately.
 BASELINE_DAYS_AFTER_PULSE = (-1,)
 
 #: How :func:`compute_phase_response` reads each fly's response: ``regression``
@@ -919,7 +920,7 @@ BASELINE_DAYS_AFTER_PULSE = (-1,)
 PRC_METHODS = ("regression", "daily")
 
 #: What the regression method subtracts as the pre-pulse offset between a group
-#: and its control — see :func:`compute_phase_response`.
+#: and its control — see :func:`compute_phase_response`. ``"none"`` is the default.
 PRC_BASELINES = ("group", "fly", "none")
 
 #: Coord names that describe the light pulse itself rather than the animal. Groups
@@ -1152,7 +1153,8 @@ def _per_fly_markers(
 
 
 def _fly_phases_regression(
-    markers, pulse_day, *, skip_days, min_post_days, min_period_hours, max_period_hours
+    markers, pulse_day, *, skip_days, min_post_days, min_period_hours, max_period_hours,
+    require_pre=True,
 ):
     """One fly's phase before and after the pulse, both read on the day after it.
 
@@ -1168,13 +1170,17 @@ def _fly_phases_regression(
     * **Before**: on entrained days every peak sits at the same clock time, so it is
       their circular mean. When the pre-pulse days are free-running instead (a pulse
       given in DD), it is their line, extrapolated forward to the reference day.
+
+    With ``require_pre=False`` (no pre-pulse correction asked for) a fly with no
+    pre-pulse peak is still measured, with ``pre_hours`` NaN: it should not be
+    dropped for lacking a number nothing uses.
     """
     ref = pulse_day + 1
     post = sorted(d for d in markers if d >= ref + int(skip_days))
     pre = sorted(d for d in markers if d < pulse_day)
     if len(post) < max(2, int(min_post_days)):
         return np.nan, np.nan, np.nan, "insufficient_post"
-    if not pre:
+    if not pre and require_pre:
         return np.nan, np.nan, np.nan, "insufficient_pre"
 
     post_fit = _fit_line(post, [markers[d] for d in post])
@@ -1182,6 +1188,8 @@ def _fly_phases_regression(
     if not (float(min_period_hours) <= period <= float(max_period_hours)):
         return np.nan, np.nan, period, "implausible_period"
     post_h = ((post_fit["intercept"] + post_fit["slope"] * ref) - ref * MINUTES_PER_DAY) / 60.0
+    if not pre:
+        return np.nan, float(post_h) % 24.0, float(period), "ok"
 
     pre_hours = [(markers[d] - d * MINUTES_PER_DAY) / 60.0 for d in pre]
     pre_h = _centred_mean_hours(pre_hours)
@@ -1202,13 +1210,13 @@ def compute_phase_response(
     group_by=("genotype", "pulse_time", "pulse_duration_min"),
     control_map=None,
     method="regression",
-    baseline="group",
+    baseline="none",
     skip_days=DEFAULT_PHASE_SHIFT_TRANSIENT_SKIP_DAYS,
     min_post_days=DEFAULT_PHASE_SHIFT_MIN_POST_DAYS,
     min_period_hours=DEFAULT_CWT_MIN_PERIOD,
     max_period_hours=DEFAULT_CWT_MAX_PERIOD,
     response_days=RESPONSE_DAYS_AFTER_PULSE,
-    baseline_days=BASELINE_DAYS_AFTER_PULSE,
+    baseline_days=(),
     duration_coord="pulse_duration_min",
     zt_coord="pulse_time",
     progress_callback=None,
@@ -1238,14 +1246,38 @@ def compute_phase_response(
     where ``post`` is the fly's phase on the first day after the pulse, read off a
     line fitted through all its post-pulse daily peaks (the Aschoff / Daan-Pittendrigh
     convention: extrapolate the new steady state back to the pulse), and the
-    ``baseline`` offset removes any phase difference the two cohorts already had
+    ``baseline`` offset optionally removes a phase difference the two cohorts had
     before the pulse:
 
-    * ``"group"`` (default) — the group's mean pre-pulse phase minus its control's.
-      Corrects a box-to-box offset without adding each fly's own pre-pulse noise.
-    * ``"fly"`` — the fly's own pre-pulse phase minus its control's mean. Sensitive
-      to a pre-pulse peak picked off the morning or lights-on spike.
-    * ``"none"`` — no correction.
+    * ``"none"`` (default) — no correction; see below.
+    * ``"group"`` — the group's mean pre-pulse phase minus its control's.
+    * ``"fly"`` — the fly's own pre-pulse phase minus its control's mean.
+
+    No pre-pulse correction by default
+    ----------------------------------
+    The unpulsed control, read on the same DD days, already says where the pulsed
+    flies' rhythm would have been without the pulse; that is the whole comparison.
+    A pre-pulse correction can only add to it, and what it adds is measured in LD,
+    where it is least reliable:
+
+    * The LD "peak" is one peak picked per day, and there are usually only two
+      clean LD days before a pulse on the last entrained day. In flies with flat LD
+      activity (often females) the tallest bump is the morning one in some flies
+      and the early-night one in others. Two cohorts can then differ by ~10-13 h
+      in "pre-pulse phase" that is not a clock difference at all — and because a
+      phase difference is wrapped into [-12, 12) h, an offset near 12 h is added
+      with an arbitrary sign. On a ten-genotype light-pulse experiment this turned
+      a -2.4 h delay into -13.5 h.
+    * With two LD days, a day-to-day wobble of more than 30 min makes a fly look
+      free-running, and its pre-pulse phase is extrapolated along that line.
+    * Where the LD peak IS well defined (males on the same experiment) the
+      correction was -1.4 to +1.1 h with no consistent sign: the size of the
+      peak-picking noise, not a box offset.
+
+    ``"group"`` / ``"fly"`` remain for a control taken from a different experiment
+    with a known, stable offset, where checking the boxes' light schedules is still
+    the better test. Without a correction a fly needs no pre-pulse peak, so none is
+    dropped as ``insufficient_pre``.
 
     Using every post-pulse day in one line is also what keeps the response
     independent of the fly's period: averaging days further from the pulse adds
@@ -1265,8 +1297,9 @@ def compute_phase_response(
     ================================  =============  ============
 
     On the real experiment the ``fly`` baseline sent ~5 % of flies to |shift| > 6 h
-    by reading their pre-pulse peak at ZT0-3 rather than the evening; ``group``
-    removed those, which is why it is the default.
+    by reading their pre-pulse peak at ZT0-3 rather than the evening. ``group``
+    avoids that per fly but not per group: when most of one cohort's pre-pulse
+    peaks are morning ones, the whole group moves (see above).
 
     ``method="daily"`` is the earlier per-day estimator::
 
@@ -1275,7 +1308,8 @@ def compute_phase_response(
                         - the same difference on the baseline days
 
     ``response_days`` / ``baseline_days`` are offsets from the fly's pulse day and
-    apply to this method only.
+    apply to this method only. ``baseline_days`` is empty by default, for the same
+    reason ``baseline`` is ``"none"``; pass ``BASELINE_DAYS_AFTER_PULSE`` to opt in.
 
     **Per fly, against a group mean.** Every fly in a genotype has the same control
     mean subtracted, so the mean of a group's per-fly responses is the group-level
@@ -1439,6 +1473,7 @@ def _regression_rows(
             min_post_days=min_post_days,
             min_period_hours=min_period_hours,
             max_period_hours=max_period_hours,
+            require_pre=baseline != "none",
         )
         phases[fly_id] = (pre_h, post_h, period, status)
 
@@ -1636,7 +1671,6 @@ def compute_group_phase_difference(
     group_by=("genotype", "condition"),
     describe_by=(),
     day_origin="recording_start",
-    baseline_day=None,
     difference_sign="group_minus_control",
     estimator="fly_median",
     fly_markers=None,
@@ -1672,15 +1706,16 @@ def compute_group_phase_difference(
     last entrained day (see ``dam_utilities._derive_pulse_minute``), under this origin
     the pulse always falls on day -1 — a further reason it lines two runs up correctly.
 
-    Taking out the starting offset
-    ------------------------------
-    Two cohorts are rarely at exactly the same phase before the pulse — different
-    flyboxes sit at slightly different phases, and that offset is present on day 1 as
-    much as on the last day. ``baseline_day`` subtracts each group's difference on that
-    day from all of its days, so every group starts at zero and what the plot shows is
-    the CHANGE produced by the pulse rather than the change plus a constant. It is
-    reported in ``phase_difference_from_baseline_hours``; the raw difference is always
-    kept alongside it.
+    No pre-pulse zeroing
+    --------------------
+    Each day's difference is reported as measured. There used to be an option to
+    subtract each group's difference on one LD day (by default the pulse day) from
+    all of its days. It was removed for the reason the phase response no longer
+    corrects by default (see :func:`compute_phase_response`): the LD peak it
+    subtracted is the least reliable number here. In flat LD activity it can be the
+    morning bump in one cohort and the evening one in the other, and zeroing on it
+    turned a real 3.5 h delay into an apparent 3.7 h advance. The difference on the
+    pre-pulse days stays in the table, where it can be read for what it is.
 
     ``difference_sign`` picks which way round the subtraction reads. The default
     ``"group_minus_control"`` gives the pulsed group's peak minus its control's, so
@@ -1729,10 +1764,6 @@ def compute_group_phase_difference(
         ``start_datetime``, the historical behaviour. ``"dd_onset"`` counts from the
         group's LD->DD boundary, which is what makes a control from another
         experiment comparable; it needs ``first_DD_day`` in the metadata.
-    baseline_day : int, optional
-        Day index whose difference is subtracted from every day of the same group, so
-        each group starts at zero there and the starting offset between the two cohorts
-        drops out. ``None`` (default) leaves the differences as measured.
     difference_sign : {"group_minus_control", "control_minus_group"}
         Direction of the subtraction. Default is group minus control (positive =
         delayed); ``"control_minus_group"`` is the ``noLP - LP`` convention.
@@ -1756,8 +1787,7 @@ def compute_group_phase_difference(
     -------
     dict
         ``per_day`` (DataFrame: group, control_group, day_index, peak_hours,
-        control_peak_hours, phase_difference_hours,
-        phase_difference_from_baseline_hours, plus ``absolute_day_index`` and
+        control_peak_hours, phase_difference_hours, plus ``absolute_day_index`` and
         ``peak_hours_from_start`` holding the unaligned values), ``peak_times``
         ({group: {absolute day: hours from start}}), ``control_group`` (the argument
         as given), ``control_map`` ({group: control group}, always resolved),
@@ -1931,15 +1961,6 @@ def compute_group_phase_difference(
     if difference_sign == "control_minus_group":
         per_day["phase_difference_hours"] = -per_day["phase_difference_hours"]
 
-    # Rebasing is a per-group shift, so it must happen after the sign is settled.
-    per_day["phase_difference_from_baseline_hours"] = np.nan
-    if baseline_day is not None and not per_day.empty:
-        at_baseline = per_day[per_day["day_index"] == int(baseline_day)]
-        base = at_baseline.set_index("group")["phase_difference_hours"]
-        per_day["phase_difference_from_baseline_hours"] = per_day[
-            "phase_difference_hours"
-        ] - per_day["group"].map(base)
-
     return {
         "per_day": per_day,
         "peak_times": peak_times,
@@ -1952,7 +1973,6 @@ def compute_group_phase_difference(
             "group_by": list(cols),
             "describe_by": [c for c in describe_by if c in ds.coords],
             "day_origin": str(day_origin),
-            "baseline_day": (None if baseline_day is None else int(baseline_day)),
             "difference_sign": str(difference_sign),
             "estimator": str(estimator),
             "filter_hours": float(filter_hours),
@@ -1982,8 +2002,8 @@ def bootstrap_group_phase_difference(
 
     What this does instead is resample the flies — with replacement, independently
     within every group, so the pulsed arm and its control both vary — and re-run the
-    whole pipeline (average, smooth, find one peak per day, subtract the control,
-    rebase) on each resampled cohort. The spread of the resulting differences is the
+    whole pipeline (average, smooth, find one peak per day, subtract the control)
+    on each resampled cohort. The spread of the resulting differences is the
     sampling uncertainty of exactly the quantity plotted, and it correctly carries
     the control's uncertainty as well as the pulsed group's.
 
@@ -2004,9 +2024,9 @@ def bootstrap_group_phase_difference(
     Returns
     -------
     DataFrame
-        One row per group and day: ``group``, ``day_index``, and for both the raw and
-        the rebased difference a ``_boot_sd`` (the bootstrap standard error), ``_lo``
-        and ``_hi`` (percentile interval bounds) column, plus ``n_boot_ok`` — how many
+        One row per group and day: ``group``, ``day_index``, and for the difference a
+        ``_boot_sd`` (the bootstrap standard error), ``_lo`` and ``_hi`` (percentile
+        interval bounds) column, plus ``n_boot_ok`` — how many
         resamples yielded a usable peak for that group-day. A group-day whose peak
         detection fails in most resamples shows a small ``n_boot_ok``, and its bar
         should not be trusted.
@@ -2021,7 +2041,7 @@ def bootstrap_group_phase_difference(
         raise ValueError("no flies to resample")
 
     rng = np.random.default_rng(seed)
-    value_cols = ["phase_difference_hours", "phase_difference_from_baseline_hours"]
+    value_cols = ["phase_difference_hours"]
     # Per-fly peaks do not depend on which flies are drawn, so they are detected
     # once and every resample reuses them.
     if kwargs.get("estimator", "fly_median") == "fly_median" and kwargs.get("fly_markers") is None:

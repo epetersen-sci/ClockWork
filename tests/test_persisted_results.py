@@ -151,7 +151,7 @@ def pulsed(pulse_ds):
 def test_the_group_comparison_is_stored_and_reads_back_exactly(pulsed, reload, matched, with_response):
     by = ("genotype", "condition")
     control = ps.control_map_from_pulse(pulsed, by)[0] if matched else "A_noLP"
-    gres = ps.compute_group_phase_difference(pulsed, control, group_by=by, baseline_day=2)
+    gres = ps.compute_group_phase_difference(pulsed, control, group_by=by)
     pres = None
     if with_response:
         cmap = control if matched else dict.fromkeys(sorted(set(gres["per_day"]["group"])), control)
