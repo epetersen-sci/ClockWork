@@ -295,7 +295,7 @@ def states_ds():
 # the pulsed arms delayed by PULSE_SHIFT_H from the first DD day onward.
 #
 # The baseline gap is the point: referring every group to ONE control reports it as
-# part of the shift, which is what the matched pairing and the rebasing exist to stop.
+# part of the shift, which is what the matched pairing exists to stop.
 PULSE_DD_DAY = 3
 PULSE_ZT_HOUR = 15.0
 PULSE_SHIFT_H = 1.5

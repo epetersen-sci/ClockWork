@@ -138,32 +138,19 @@ class TestTheDesignedShiftIsRecovered:
         # An unpulsed group reporting a 2 h shift is the tell.
         assert abs(_diff(per_day, "B_noLP", 1) - PULSE_BASELINE_GAP_H) < TOL
 
-    def test_rebasing_removes_the_offset_even_with_one_control(self, pulse_ds):
-        """The second, independent defence: zeroing every group on the last day the
-        pulse has not touched takes out any constant offset between the cohorts."""
-        res = ps.compute_group_phase_difference(
-            pulse_ds, "A_noLP", group_by=GROUP_BY, day_origin="dd_onset", baseline_day=-1
-        )
-        per_day = res["per_day"]
-        col = "phase_difference_from_baseline_hours"
-        assert abs(_diff(per_day, "B_LP", 1, col) - PULSE_SHIFT_H) < TOL
-        assert abs(_diff(per_day, "B_noLP", 1, col)) < TOL
-        # And the raw difference is kept alongside, still carrying the offset.
-        assert abs(_diff(per_day, "B_noLP", 1) - PULSE_BASELINE_GAP_H) < TOL
-
-    def test_the_baseline_day_itself_is_exactly_zero(self, pulse_ds):
-        res = ps.compute_group_phase_difference(
-            pulse_ds, "A_noLP", group_by=GROUP_BY, day_origin="dd_onset", baseline_day=-1
-        )
-        per_day = res["per_day"]
-        for group in per_day["group"].unique():
-            assert _diff(per_day, group, -1, "phase_difference_from_baseline_hours") == 0.0
-
-    def test_without_a_baseline_day_the_rebased_column_is_all_nan(self, pulse_ds):
+    def test_there_is_no_pre_pulse_zeroing(self, pulse_ds):
+        """The option to zero every group on an LD day is gone: the LD peak it
+        subtracted can be a different bump in each cohort. The difference is
+        reported as measured, so a single control still shows the genotype gap."""
+        with pytest.raises(TypeError, match="baseline_day"):
+            ps.compute_group_phase_difference(
+                pulse_ds, "A_noLP", group_by=GROUP_BY, day_origin="dd_onset", baseline_day=-1
+            )
         res = ps.compute_group_phase_difference(
             pulse_ds, "A_noLP", group_by=GROUP_BY, day_origin="dd_onset"
         )
-        assert res["per_day"]["phase_difference_from_baseline_hours"].isna().all()
+        assert "phase_difference_from_baseline_hours" not in res["per_day"].columns
+        assert "baseline_day" not in res["params"]
 
 
 class TestDifferenceSign:
@@ -320,11 +307,9 @@ class TestBootstrap:
                 pulse_ds, "A_noLP", n_boot=1, group_by=GROUP_BY
             )
 
-    def test_it_covers_the_rebased_column_too(self, pulse_ds):
-        boot = self._run(pulse_ds, baseline_day=-1)
-        assert "phase_difference_from_baseline_boot_sd" in boot.columns
-        row = boot[(boot["group"] == "A_LP") & (boot["day_index"] == 1)].iloc[0]
-        assert np.isfinite(row["phase_difference_from_baseline_boot_sd"])
+    def test_there_is_no_rebased_column(self, pulse_ds):
+        boot = self._run(pulse_ds)
+        assert not any("from_baseline" in c for c in boot.columns)
 
 
 # --------------------------------------------------------------- the page
@@ -354,18 +339,18 @@ def test_the_page_runs_the_matched_comparison(app, pulse_ds):
     assert res["control_map"]["A_ZT15"] == "A_no pulse"
 
     # Every fly here shares one DD release day, so the page leaves the origin at the
-    # recording start (it only preselects dd_onset for a combined dataset) and zeroes
-    # on the pulse day. Post-pulse days are therefore PULSE_DD_DAY onward, not 1.
+    # recording start (it only preselects dd_onset for a combined dataset), so
+    # post-pulse days are PULSE_DD_DAY onward, not 1. No day is zeroed.
     params = res["params"]
     assert params["day_origin"] == "recording_start"
-    assert params["baseline_day"] == PULSE_DD_DAY - 1
+    assert "baseline_day" not in params
     # The page defaults to the lab's plotting convention, noLP - LP, in which a
     # DELAY READS NEGATIVE. Asserting it here rather than taking abs() keeps the
     # test honest about which way round the page presents the result.
     assert params["difference_sign"] == "control_minus_group"
     expected = -PULSE_SHIFT_H
 
-    col = "phase_difference_from_baseline_hours"
+    col = "phase_difference_hours"
     # The day before the pulse: nothing has happened yet.
     assert abs(_diff(per_day, "A_ZT15", PULSE_DD_DAY - 1, col)) < TOL
     # Two days after it: the designed delay, through the page's own defaults.

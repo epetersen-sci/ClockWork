@@ -758,12 +758,12 @@ def build_phase_shift(ds, options):
             sheets.add("Group vs control by day", per_day)
             # A day-by-group grid: the layout to read a shift off by eye, and the one
             # that pastes straight into a figure or a stats package.
-            for col, name in (
-                ("phase_difference_hours", "Difference grid"),
-                ("phase_difference_from_baseline_hours", "From baseline grid"),
-            ):
-                if col in per_day and per_day[col].notna().any():
-                    sheets.add(name, per_day.pivot_table(index="day_index", columns="group", values=col))
+            col = "phase_difference_hours"
+            if col in per_day and per_day[col].notna().any():
+                sheets.add(
+                    "Difference grid",
+                    per_day.pivot_table(index="day_index", columns="group", values=col),
+                )
             sheets.add(
                 "Controls",
                 pd.DataFrame(

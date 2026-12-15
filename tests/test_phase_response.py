@@ -205,9 +205,23 @@ class TestBaselineCorrection:
         assert ps.BASELINE_DAYS_AFTER_PULSE == (-1,)
 
     def test_it_is_applied_to_every_fly_that_can_take_it(self, prc_ds):
-        res = ps.compute_phase_response(prc_ds, group_by=GROUP_BY)
+        res = ps.compute_phase_response(prc_ds, group_by=GROUP_BY, baseline="group")
         pf = res["per_fly"]
         assert pf["baseline_used"].all(), "a silently skipped correction is the bug"
+
+    @pytest.mark.parametrize("method", ps.PRC_METHODS)
+    def test_there_is_none_by_default(self, prc_ds, method):
+        """Against an unpulsed control read on the same DD days, no pre-pulse
+        correction is applied unless asked for: the LD peak it would be measured
+        from is the least reliable number in the analysis."""
+        res = ps.compute_phase_response(prc_ds, group_by=GROUP_BY, method=method)
+        pf = res["per_fly"]
+        assert not pf["baseline_used"].any()
+        assert (pf["response_hours"] == pf["response_hours_raw"]).all()
+        if method == "regression":
+            assert res["params"]["baseline"] == "none"
+        else:
+            assert res["params"]["baseline_days"] == []
 
     def test_the_raw_value_is_kept_alongside(self, prc_ds):
         res = ps.compute_phase_response(prc_ds, group_by=GROUP_BY)
@@ -215,11 +229,14 @@ class TestBaselineCorrection:
         assert "response_hours_raw" in pf.columns
 
     @pytest.mark.parametrize(
-        "method, off_kwargs",
-        [("regression", {"baseline": "none"}), ("daily", {"baseline_days": ()})],
+        "method, on_kwargs",
+        [
+            ("regression", {"baseline": "group"}),
+            ("daily", {"baseline_days": ps.BASELINE_DAYS_AFTER_PULSE}),
+        ],
     )
-    def test_it_removes_a_pre_pulse_offset(self, prc_ds, method, off_kwargs):
-        """What the correction is FOR. Give the pulsed arm a constant one-hour offset
+    def test_it_removes_a_pre_pulse_offset(self, prc_ds, method, on_kwargs):
+        """What the correction, when asked for, is FOR. Give the pulsed arm a constant one-hour offset
         from its control — a flybox difference present before the pulse as much as
         after — and the corrected answer should return to the designed shift while
         the uncorrected one carries the extra hour.
@@ -237,12 +254,12 @@ class TestBaselineCorrection:
         ds["activity"] = xr.DataArray(act, dims=("time", "id"), coords=ds["activity"].coords)
 
         on = ps.summarize_phase_response(
-            ps.compute_phase_response(ds, group_by=GROUP_BY, method=method)["per_fly"]
-        )
-        off = ps.summarize_phase_response(
-            ps.compute_phase_response(ds, group_by=GROUP_BY, method=method, **off_kwargs)[
+            ps.compute_phase_response(ds, group_by=GROUP_BY, method=method, **on_kwargs)[
                 "per_fly"
             ]
+        )
+        off = ps.summarize_phase_response(
+            ps.compute_phase_response(ds, group_by=GROUP_BY, method=method)["per_fly"]
         )
         on_p = on[on["zt"].notna()]["mean"].mean()
         off_p = off[off["zt"].notna()]["mean"].mean()

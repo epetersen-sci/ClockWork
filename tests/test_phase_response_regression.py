@@ -24,14 +24,15 @@ BASE_HOUR = 11.0
 PULSE_ZT = 15.0
 
 
-def _cohort(arms, n_days=12, seed=0):
+def _cohort(arms, n_days=12, seed=0, ld_hours=None):
     """Flies built from ``arms``: ``[(label, n, ld_days, shift_h, taus)]``.
 
     Each fly has one Gaussian bump per day at ``BASE_HOUR`` while entrained, then
     free-runs from its first DD day at its own period, displaced by ``shift_h``
     (positive = delay). ``ld_days`` is how many entrained days precede release; the
     pulse is on the last of them. Records past the arm's length stay NaN, the way a
-    shorter run sits in a dataset.
+    shorter run sits in a dataset. ``ld_hours`` (``{label: hour}``) moves an arm's
+    entrained-day bump away from ``BASE_HOUR`` without touching its DD days.
     """
     rng = np.random.default_rng(seed)
     t = np.arange(n_days * DAY, dtype=float)
@@ -39,12 +40,13 @@ def _cohort(arms, n_days=12, seed=0):
     start0 = np.datetime64("2026-10-14T09:00:00")
     for label, n, ld_days, shift_h, taus in arms:
         pulsed = shift_h is not None
+        ld_hour = (ld_hours or {}).get(label, BASE_HOUR)
         for k in range(n):
             tau = float(taus[k % len(taus)])
             act = np.zeros(t.size)
             for d in range(n_days + 2):
                 if d < ld_days:
-                    centre = d * DAY + BASE_HOUR * 60
+                    centre = d * DAY + ld_hour * 60
                 else:
                     k_dd = d - ld_days
                     centre = (
@@ -135,6 +137,33 @@ class TestKnownShifts:
         res = ps.compute_phase_response(ds, group_by=GROUP_BY, baseline=baseline)
         # A delay (positive shift) reads negative.
         assert _pulsed_mean(res) == pytest.approx(-shift_h, abs=0.25)
+
+
+class TestLdPeaksThatAreNotTheSameFeature:
+    """The bug this default fixes. The control's LD 'peak' sits in the morning (ZT3),
+    as the tallest bump of a flat female LD profile often does, while the pulsed
+    arm's sits in the evening (ZT11). In DD both free-run from the same evening
+    phase, and the pulsed arm is delayed 2 h. Nothing in the clock differs before
+    the pulse, so nothing should be subtracted."""
+
+    @pytest.fixture(scope="class")
+    def ds(self):
+        return _cohort(
+            [("ctrl", 6, 3, None, [24.0]), ("lp", 6, 3, 2.0, [24.0])],
+            n_days=10,
+            ld_hours={"ctrl": 3.0},
+        )
+
+    @pytest.mark.parametrize("method", ps.PRC_METHODS)
+    def test_the_default_recovers_the_delay(self, ds, method):
+        res = ps.compute_phase_response(ds, group_by=GROUP_BY, method=method)
+        assert _pulsed_mean(res) == pytest.approx(-2.0, abs=0.25)
+
+    def test_the_group_correction_adds_the_ld_difference(self, ds):
+        """Kept as an option, and this is why it is not the default: it reads the
+        8 h between the two LD features as a box offset."""
+        res = ps.compute_phase_response(ds, group_by=GROUP_BY, baseline="group")
+        assert abs(_pulsed_mean(res) - (-2.0)) > 5.0
 
 
 def test_controls_average_to_zero():

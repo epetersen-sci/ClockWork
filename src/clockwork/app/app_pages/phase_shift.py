@@ -479,16 +479,6 @@ with _tab_setup:
                 "difference. Under this origin the light pulse falls on day −1."
             )
 
-        # Zero every group on the LAST DAY THE PULSE HAS NOT TOUCHED. The pulse is
-        # given late on the last entrained day and only moves the NEXT day's peak
-        # (the same reasoning that puts the pulse marker BETWEEN two days, below), so
-        # that entrained day is the last clean one — and being adjacent to the pulse
-        # it is the tightest possible reference for the offset the boxes already
-        # carried. The switch itself now lives in Advanced Parameters.
-        _baseline_default = (
-            -1 if day_origin == "dd_onset" else (_pulse_days[0] if _pulse_days else 0)
-        )
-
     else:
         METHOD_LABELS = {
             "Peak matching (default)": "peak",
@@ -526,36 +516,6 @@ with _tab_setup:
             "from and which ones are provisional."
         )
         if reference == "control":
-            # The starting offset lives here rather than on the main setup column:
-            # it is on by default and the default is right, so it was three lines of
-            # page between you and the thing you came to configure. It stays
-            # reachable because turning it off is how you check that a difference
-            # was not there before the pulse.
-            st.markdown("**Starting offset**")
-            rebase = st.checkbox(
-                "Take out the starting offset (set one day to zero)",
-                value=True,
-                help="Subtracts each group's difference on the chosen day from all of "
-                "its days. Without it, a cohort-to-cohort phase offset present before "
-                "the pulse is carried through every later day.",
-            )
-            baseline_day = None
-            if rebase:
-                baseline_day = st.number_input(
-                    "Day to set to zero",
-                    min_value=-int(n_days),
-                    max_value=int(n_days),
-                    value=int(_baseline_default),
-                    step=1,
-                    help="Defaults to the last entrained day — the day of the pulse, "
-                    "whose own peak still precedes it — so every group starts from "
-                    "zero immediately before the pulse and the curve shows only what "
-                    "the pulse did. Pick an earlier day to average out a noisy one, "
-                    "but avoid the first recorded day: its peak sits on the filter "
-                    "edge.",
-                )
-            st.divider()
-
             st.markdown("**Group peak per day**")
             GROUP_ESTIMATOR_LABELS = {
                 "Median of the flies' own daily peaks": "fly_median",
@@ -594,11 +554,11 @@ with _tab_setup:
                 )
             ]
             PRC_BASELINE_LABELS = {
+                "None": "none",
                 "Group's pre-pulse phase vs its control's": "group",
                 "Each fly's own pre-pulse phase": "fly",
-                "None": "none",
             }
-            prc_baseline = "group"
+            prc_baseline = "none"
             if prc_method == "regression":
                 prc_baseline = PRC_BASELINE_LABELS[
                     st.selectbox(
@@ -606,9 +566,12 @@ with _tab_setup:
                         list(PRC_BASELINE_LABELS),
                         index=0,
                         key="ps_prc_baseline",
-                        help="Removes a phase difference the pulsed group and its control "
-                        "already had in LD. Per fly, a pre-pulse peak read off the "
-                        "morning or lights-on spike becomes a shift of 6-12 h.",
+                        help="None is right when the control is an unpulsed arm of the "
+                        "same run: comparing in DD already gives the shift. The other "
+                        "options subtract a phase difference measured from LD peaks, "
+                        "which in flat LD activity (often females) can be a morning "
+                        "peak in one group and an evening one in the other, adding "
+                        "10 h or more of false shift.",
                     )
                 ]
             st.divider()
@@ -713,7 +676,6 @@ with _tab_setup:
             control_group=control_group,
             group_by=group_by,
             day_origin=day_origin,
-            baseline_day=baseline_day,
             difference_sign=difference_sign,
             estimator=group_estimator,
             filter_hours=float(filter_hours),
@@ -1288,19 +1250,14 @@ if _tab_results.open:
                                 or "Difference from control"
                             ]
 
-                            _rebased = _params.get("baseline_day") is not None
-                            y_col = (
-                                "phase_difference_from_baseline_hours" if _rebased else "phase_difference_hours"
-                            )
+                            y_col = "phase_difference_hours"
                             _sign = _params.get("difference_sign", "group_minus_control")
-                            # Just the quantity. Spelling out the sign convention and the rebasing day here
+                            # Just the quantity. Spelling out the sign convention here
                             # made a y-title long enough to be clipped out of the exported PNG, and it is
                             # not a property of the axis anyway — both are set on this page, travel with
                             # the figure in the workbook export, and are restated in the caption below.
                             _y_title = "Phase difference (h)"
-                            _axis_note = "control − pulsed" + (
-                                f", relative to day {_params['baseline_day']}" if _rebased else ""
-                            )
+                            _axis_note = "control − pulsed"
                             # The pulse is given on the last entrained day and shows up in the NEXT day's
                             # peak, so the marker belongs between the two days, not on one of them.
                             _pulse_day = -1 if _origin == "dd_onset" else (_pulse_days[0] if _pulse_days else None)
@@ -1555,12 +1512,6 @@ if _tab_results.open:
                             st.session_state["_ps_y_col"] = y_col
                             st.session_state["_ps_y_title"] = _y_title
 
-                            if _rebased:
-                                st.caption(
-                                    f"Every group is set to zero on day {_params['baseline_day']}, so what each "
-                                    "line shows is the change from that day — the phase offset the two cohorts "
-                                    "started with has been taken out. The raw differences are in the table tab."
-                                )
                             _unmatched = [
                                 g for g in sorted(per_day["group"].unique()) if control_map.get(g) is None
                             ]
@@ -1788,8 +1739,8 @@ if _tab_results.open:
                             "implausible_period": "the fitted period was not circadian — the daily markers "
                             "did not track a consistent rhythm",
                         }
-                        for status, count in status_counts.items():
-                            st.markdown(f"- `{status}` — {count} fly/flies: {_explain.get(status, '')}")
+                        for status_name, count in status_counts.items():
+                            st.markdown(f"- `{status_name}` — {count} fly/flies: {_explain.get(status_name, '')}")
 
                     st.dataframe(per_fly, width="stretch")
 
