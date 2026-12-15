@@ -1739,8 +1739,8 @@ if _tab_results.open:
                             "implausible_period": "the fitted period was not circadian — the daily markers "
                             "did not track a consistent rhythm",
                         }
-                        for status, count in status_counts.items():
-                            st.markdown(f"- `{status}` — {count} fly/flies: {_explain.get(status, '')}")
+                        for status_name, count in status_counts.items():
+                            st.markdown(f"- `{status_name}` — {count} fly/flies: {_explain.get(status_name, '')}")
 
                     st.dataframe(per_fly, width="stretch")
 
